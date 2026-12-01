@@ -49,6 +49,12 @@ interface DetailBarangFaktur {
   subtotal: number;
 }
 
+interface SummaryFaktur {
+  total_faktur: number;
+  total_transaksi: number;
+  saldo_akhir: number;
+}
+
 type PresetRange = "today" | "7days" | "month" | "all";
 
 const formatAngka = (val: number | string | null | undefined): string => {
@@ -95,8 +101,14 @@ export default function CekFakturPage() {
   const [token, setToken] = useState<string | null>(null);
   const [userKdCus, setUserKdCus] = useState<string>("");
   const [userName, setUserName] = useState<string>("");
-  const [branchSubtitle, setBranchSubtitle] = useState<string>("KOPERASI NIAGA ABADI");
+  const [customerName, setCustomerName] = useState<string>("");
+  const [kasirName, setKasirName] = useState<string>("");
+  const [memoText, setMemoText] = useState<string>("");
+  const [branchSubtitle, setBranchSubtitle] = useState<string>(
+    "KOPERASI NIAGA ABADI"
+  );
 
+  // Default: Tanggal 1 bulan & tahun berjalan s/d tanggal berjalan hari ini
   const [preset, setPreset] = useState<PresetRange>("month");
   const [startDate, setStartDate] = useState<string>(() => {
     const now = new Date();
@@ -108,6 +120,7 @@ export default function CekFakturPage() {
   const [appliedSearch, setAppliedSearch] = useState<string>("");
 
   const [fakturList, setFakturList] = useState<FakturItem[]>([]);
+  const [summary, setSummary] = useState<SummaryFaktur | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
 
@@ -143,7 +156,9 @@ export default function CekFakturPage() {
       try {
         const parsed = JSON.parse(savedUser);
         setUserKdCus(String(parsed.kd_cus || "").trim());
-        setUserName(String(parsed.name || parsed.nama || "").trim());
+        setUserName(
+          String(parsed.name || parsed.nama || parsed.username || "").trim()
+        );
       } catch {
         setUserKdCus("");
         setUserName("");
@@ -217,11 +232,22 @@ export default function CekFakturPage() {
         setCurrentPage(Number(json?.current_page ?? pageToLoad));
         setLastPage(Number(json?.last_page ?? 1));
         setTotalFaktur(Number(json?.total ?? rows.length));
+
+        if (json?.summary) {
+          setSummary({
+            total_faktur: Number(json.summary.total_faktur ?? rows.length),
+            total_transaksi: Number(json.summary.total_transaksi ?? 0),
+            saldo_akhir: Number(json.summary.saldo_akhir ?? 0),
+          });
+        } else {
+          setSummary(null);
+        }
       } catch (err: unknown) {
         const msg =
           err instanceof Error ? err.message : "Terjadi kesalahan memuat data.";
         setErrorMsg(msg);
         setFakturList([]);
+        setSummary(null);
       } finally {
         setLoading(false);
       }
@@ -260,6 +286,16 @@ export default function CekFakturPage() {
           );
         }
 
+        if (json?.nama_cus) {
+          setCustomerName(String(json.nama_cus).trim());
+        }
+        if (json?.kasir) {
+          setKasirName(String(json.kasir).trim());
+        }
+        if (json?.memo) {
+          setMemoText(String(json.memo).trim());
+        }
+
         const items: DetailBarangFaktur[] = Array.isArray(json?.items)
           ? json.items
           : Array.isArray(json?.data)
@@ -283,6 +319,9 @@ export default function CekFakturPage() {
   );
 
   const handleOpenDetail = (item: FakturItem) => {
+    setCustomerName(userName);
+    setKasirName(String(item.kasir || item.userID || "").trim());
+    setMemoText(String(item.memo || "").trim());
     setSelectedFaktur(item);
     fetchDetailBarang(item.no_jual);
   };
@@ -294,12 +333,16 @@ export default function CekFakturPage() {
     setAppliedSearch(searchNoJual.trim());
   };
 
-  // Hitung total qty per satuan (misal: DUS: 279, PAK: 9)
   const qtyBySatuan = detailItems.reduce<Record<string, number>>((acc, row) => {
     const sat = (row.satuan || "PCS").trim().toUpperCase();
     acc[sat] = (acc[sat] || 0) + Number(row.qty || 0);
     return acc;
   }, {});
+
+  const displayMemberName = customerName || userName || "-";
+  const displayKasir =
+    kasirName || selectedFaktur?.kasir || selectedFaktur?.userID || "-";
+  const displayMemo = memoText || selectedFaktur?.memo || "-";
 
   const handlePrintFaktur = () => {
     if (!selectedFaktur) return;
@@ -320,10 +363,7 @@ export default function CekFakturPage() {
               (d, idx) => `
           <tr>
             <td style="text-align:center;">${d.no_urut || idx + 1}</td>
-            <td>
-              <div style="font-weight:600;">${d.nama_br || d.kd_br || "-"}</div>
-              <div style="font-size:10px;color:#64748b;">Kode: ${d.kd_br || "-"}</div>
-            </td>
+            <td style="font-weight:600;">${d.nama_br || d.kd_br || "-"}</td>
             <td style="text-align:right;font-weight:600;">${d.qty}</td>
             <td style="text-align:center;">${d.satuan || "-"}</td>
             <td style="text-align:center;">${d.ket_naik || "-"}</td>
@@ -351,7 +391,8 @@ export default function CekFakturPage() {
           <title>Faktur Penjualan #${selectedFaktur.no_jual}</title>
           <style>
             body { font-family: Arial, Helvetica, sans-serif; color: #111827; padding: 24px; font-size: 12px; }
-            .top-brand { font-size: 11px; color: #475569; font-weight: 700; margin-bottom: 4px; }
+            .bismillah { text-align: center; font-size: 18px; font-weight: 700; margin-bottom: 6px; direction: rtl; }
+            .top-brand { font-size: 11px; color: #475569; font-weight: 700; margin-bottom: 4px; text-align: center; }
             .title { text-align: center; font-size: 16px; font-weight: 700; letter-spacing: 0.5px; margin-bottom: 12px; }
             .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; margin-bottom: 14px; font-size: 12px; }
             .meta-row { display: flex; }
@@ -372,6 +413,7 @@ export default function CekFakturPage() {
           </style>
         </head>
         <body>
+          <div class="bismillah">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</div>
           <div class="top-brand">KOPERASI NIAGA ABADI • ${branchSubtitle}</div>
           <div class="title">FAKTUR PENJUALAN</div>
 
@@ -383,10 +425,10 @@ export default function CekFakturPage() {
               <div class="meta-row"><span class="meta-label">Jenis Tran</span><span class="meta-val">: ${selectedFaktur.jenis_jual || "-"}</span></div>
             </div>
             <div>
-              <div class="meta-row"><span class="meta-label">Kepada Yth</span><span class="meta-val">: ${userName || "-"}</span></div>
+              <div class="meta-row"><span class="meta-label">Kepada Yth</span><span class="meta-val">: ${displayMemberName}</span></div>
               <div class="meta-row"><span class="meta-label">Kode Anggota</span><span class="meta-val">: ${selectedFaktur.kd_cus || userKdCus || "-"}</span></div>
-              <div class="meta-row"><span class="meta-label">Kasir</span><span class="meta-val">: ${selectedFaktur.kasir || "-"}</span></div>
-              <div class="meta-row"><span class="meta-label">Memo</span><span class="meta-val">: ${selectedFaktur.memo || "-"}</span></div>
+              <div class="meta-row"><span class="meta-label">Kasir</span><span class="meta-val">: ${displayKasir}</span></div>
+              <div class="meta-row"><span class="meta-label">Memo</span><span class="meta-val">: ${displayMemo}</span></div>
             </div>
           </div>
 
@@ -447,12 +489,18 @@ export default function CekFakturPage() {
     printWin.document.close();
   };
 
-  const totalTransaksiSum = fakturList.reduce(
-    (acc, row) => acc + Number(row.total_transaksi ?? row.total_jual ?? 0),
-    0
-  );
-  const latestSaldoAkhir =
-    fakturList.length > 0 ? Number(fakturList[0].saldo_akhir ?? 0) : 0;
+  const displayTotalFaktur = summary ? summary.total_faktur : totalFaktur;
+  const displayTotalTransaksi = summary
+    ? summary.total_transaksi
+    : fakturList.reduce(
+        (acc, row) => acc + Number(row.total_transaksi ?? row.total_jual ?? 0),
+        0
+      );
+  const displaySaldoAkhir = summary
+    ? summary.saldo_akhir
+    : fakturList.length > 0
+    ? Number(fakturList[0].saldo_akhir ?? 0)
+    : 0;
 
   if (!isMounted) {
     return (
@@ -526,24 +574,34 @@ export default function CekFakturPage() {
 
           {preset !== "all" && (
             <div className="grid grid-cols-2 gap-2.5">
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => {
-                  setCurrentPage(1);
-                  setStartDate(e.target.value);
-                }}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs sm:text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-              <input
-                type="date"
-                value={endDate}
-                onChange={(e) => {
-                  setCurrentPage(1);
-                  setEndDate(e.target.value);
-                }}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs sm:text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  Dari Tanggal
+                </label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => {
+                    setCurrentPage(1);
+                    setStartDate(e.target.value);
+                  }}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs sm:text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                  Sampai Tanggal
+                </label>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => {
+                    setCurrentPage(1);
+                    setEndDate(e.target.value);
+                  }}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs sm:text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
             </div>
           )}
 
@@ -594,7 +652,7 @@ export default function CekFakturPage() {
               Total Faktur
             </p>
             <p className="text-base sm:text-lg font-bold text-slate-800 mt-0.5">
-              {totalFaktur}
+              {displayTotalFaktur}
             </p>
           </div>
           <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
@@ -602,7 +660,7 @@ export default function CekFakturPage() {
               Total Transaksi
             </p>
             <p className="text-sm sm:text-base font-bold text-emerald-600 mt-0.5 break-words">
-              {formatRupiah(totalTransaksiSum)}
+              {formatRupiah(displayTotalTransaksi)}
             </p>
           </div>
           <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
@@ -610,7 +668,7 @@ export default function CekFakturPage() {
               Saldo Akhir
             </p>
             <p className="text-sm sm:text-base font-bold text-blue-600 mt-0.5 break-words">
-              {formatRupiah(latestSaldoAkhir)}
+              {formatRupiah(displaySaldoAkhir)}
             </p>
           </div>
         </div>
@@ -655,7 +713,7 @@ export default function CekFakturPage() {
                       {item.jenis_jual || "-"}
                     </span>
                     <div className="text-[11px] text-slate-500 mt-1">
-                      Kasir: {item.kasir || "-"}
+                      Kasir: {item.kasir || item.userID || "-"}
                     </div>
                   </div>
                 </div>
@@ -699,67 +757,82 @@ export default function CekFakturPage() {
         )}
       </div>
 
-      {/* Modal Detail Faktur Penjualan (Gaya Modern seperti Gambar 1 & 2) */}
+      {/* Modal Detail Faktur Penjualan */}
       {selectedFaktur && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-2 sm:p-4">
           <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
-            {/* Header Modal */}
-            <div className="bg-emerald-700 text-white px-4 py-3 flex items-center justify-between">
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-emerald-200 font-semibold">
-                  {branchSubtitle}
-                </div>
-                <h2 className="text-base sm:text-lg font-bold leading-tight">
-                  Faktur Penjualan #{selectedFaktur.no_jual}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedFaktur(null)}
-                className="p-1.5 rounded-lg hover:bg-white/15 text-white"
+            {/* Header Modal dengan Basmalah Arab di paling atas */}
+            <div className="bg-emerald-700 text-white px-4 py-3">
+              <div
+                dir="rtl"
+                className="text-center text-sm sm:text-base font-bold text-emerald-50 pb-1.5 mb-1.5 border-b border-emerald-600/70"
               >
-                <FiX className="w-5 h-5" />
-              </button>
+                بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ
+              </div>
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-[10px] uppercase tracking-wider text-emerald-200 font-semibold">
+                    {branchSubtitle}
+                  </div>
+                  <h2 className="text-base sm:text-lg font-bold leading-tight">
+                    Faktur Penjualan #{selectedFaktur.no_jual}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedFaktur(null)}
+                  className="p-1.5 rounded-lg hover:bg-white/15 text-white"
+                >
+                  <FiX className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             {/* Body Modal */}
             <div className="p-3 sm:p-4 overflow-y-auto space-y-3 text-xs sm:text-sm">
-              {/* Info Header Faktur 2 Kolom */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] sm:text-xs">
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Tanggal</span>
-                  <span className="font-semibold text-slate-800">
-                    {formatDateID(selectedFaktur.tgl_jual)}
+              {/* Info Header Faktur 2 Kolom + Nama Anggota, Kasir & Memo */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2 text-[11px] sm:text-xs">
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200">
+                  <span className="text-slate-500">Pelanggan / Anggota</span>
+                  <span className="font-bold text-slate-900 uppercase text-right">
+                    {displayMemberName}{" "}
+                    <span className="font-normal text-slate-500">
+                      ({selectedFaktur.kd_cus || userKdCus || "-"})
+                    </span>
                   </span>
                 </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Kode Anggota</span>
-                  <span className="font-bold text-slate-800">
-                    {selectedFaktur.kd_cus || userKdCus || "-"}
-                  </span>
+
+                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Tanggal</span>
+                    <span className="font-semibold text-slate-800">
+                      {formatDateID(selectedFaktur.tgl_jual)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Kasir</span>
+                    <span className="font-semibold text-slate-800 text-right">
+                      {displayKasir}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Jam</span>
+                    <span className="font-medium text-slate-800">
+                      {selectedFaktur.waktu || "-"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Jenis Tran</span>
+                    <span className="font-semibold text-emerald-700">
+                      {selectedFaktur.jenis_jual || "-"}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Jam</span>
-                  <span className="font-medium text-slate-800">
-                    {selectedFaktur.waktu || "-"}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Kasir</span>
-                  <span className="font-medium text-slate-800">
-                    {selectedFaktur.kasir || "-"}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Jenis Tran</span>
-                  <span className="font-semibold text-emerald-700">
-                    {selectedFaktur.jenis_jual || "-"}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Memo</span>
-                  <span className="font-medium text-slate-800 truncate">
-                    {selectedFaktur.memo || "-"}
+
+                <div className="flex justify-between gap-2 pt-1.5 border-t border-slate-200">
+                  <span className="text-slate-500 shrink-0">Memo</span>
+                  <span className="font-medium text-slate-800 text-right">
+                    {displayMemo}
                   </span>
                 </div>
               </div>
@@ -820,19 +893,20 @@ export default function CekFakturPage() {
                                 <div className="font-semibold text-slate-800 leading-snug">
                                   {row.nama_br || row.kd_br || "-"}
                                 </div>
-                                <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px] text-slate-500">
-                                  <span>Kode: {row.kd_br}</span>
-                                  {row.ket_naik && (
-                                    <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 font-semibold">
-                                      KET: {row.ket_naik}
-                                    </span>
-                                  )}
-                                  {row.diskon > 0 && (
-                                    <span className="text-amber-700">
-                                      Diskon: {formatAngka(row.diskon)}
-                                    </span>
-                                  )}
-                                </div>
+                                {(row.ket_naik || row.diskon > 0) && (
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px] text-slate-500">
+                                    {row.ket_naik && (
+                                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
+                                        KET: {row.ket_naik}
+                                      </span>
+                                    )}
+                                    {row.diskon > 0 && (
+                                      <span className="text-amber-700">
+                                        Diskon: {formatAngka(row.diskon)}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                               </td>
                               <td
                                 className={`py-2 px-1.5 text-center align-top font-semibold whitespace-nowrap ${
@@ -860,7 +934,7 @@ export default function CekFakturPage() {
                       </tbody>
                     </table>
 
-                    {/* Total Qty per Satuan (seperti Gambar 2) */}
+                    {/* Total Qty per Satuan */}
                     {Object.keys(qtyBySatuan).length > 0 && (
                       <div className="bg-slate-50 border-t border-slate-200 px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-semibold text-slate-700">
                         {Object.entries(qtyBySatuan).map(([sat, total]) => (
@@ -878,7 +952,7 @@ export default function CekFakturPage() {
                 )}
               </div>
 
-              {/* Ringkasan Keuangan Gaya Faktur (Gambar 2) */}
+              {/* Ringkasan Keuangan */}
               <div className="rounded-xl border border-slate-200 p-3 space-y-1.5 text-xs">
                 <div className="flex justify-between">
                   <span className="text-slate-600">Grand Total (Jual)</span>
@@ -930,7 +1004,9 @@ export default function CekFakturPage() {
                   </span>
                 </div>
                 <div className="flex justify-between pt-1.5 border-t border-slate-200 font-bold text-sm">
-                  <span className="text-slate-900">S. Hutang A (Saldo Akhir)</span>
+                  <span className="text-slate-900">
+                    S. Hutang A (Saldo Akhir)
+                  </span>
                   <span className="text-blue-600">
                     {formatRupiah(selectedFaktur.saldo_akhir)}
                   </span>

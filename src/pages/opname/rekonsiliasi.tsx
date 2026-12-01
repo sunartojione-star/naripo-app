@@ -6,6 +6,7 @@ import { useRouter } from "next/router";
 import Head from "next/head";
 import Link from "next/link";
 import Layout from "@/components/Layout";
+import { detectBranchBrand } from "@/components/Layout/Header";
 
 interface OpnameHeader {
   no_buku: string;
@@ -178,6 +179,11 @@ export default function RekonsiliasiOpnamePage() {
   const [loadingBooks, setLoadingBooks] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [branchSubtitle, setBranchSubtitle] = useState("NIAGA PD AREN");
+  const [noticeModal, setNoticeModal] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
 
   const [bookOptions, setBookOptions] = useState<BookOption[]>([]);
   const [selectedNoBuku, setSelectedNoBuku] = useState("");
@@ -210,6 +216,13 @@ export default function RekonsiliasiOpnamePage() {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     };
   };
+
+  useEffect(() => {
+    const brand = detectBranchBrand(window.location.hostname);
+    if (brand.subtitle) {
+      setBranchSubtitle(brand.subtitle);
+    }
+  }, []);
 
   // Tutup popup Daftar Buku saat klik di luar
   useEffect(() => {
@@ -248,7 +261,6 @@ export default function RekonsiliasiOpnamePage() {
 
     setAuthChecked(true);
 
-    // Validasi ulang ke /me
     fetch(`${apiUrl}/me`, { headers: getAuthHeaders() })
       .then(async (res) => {
         if (res.status === 401) {
@@ -373,7 +385,6 @@ export default function RekonsiliasiOpnamePage() {
     }
   }, [authChecked]);
 
-  // Cek dulu via ?no_buku= agar tidak memicu 404 di DevTools Console jika salah satu proses belum ada
   const fetchStageData = async (
     endpoint: string,
     noBuku: string
@@ -472,7 +483,6 @@ export default function RekonsiliasiOpnamePage() {
     }
   };
 
-  // Gabungkan data P1 vs P2
   const comparisonRows: ComparisonRow[] = useMemo(() => {
     const map = new Map<
       string,
@@ -564,7 +574,19 @@ export default function RekonsiliasiOpnamePage() {
     ).length;
     const totalQtyP1 = comparisonRows.reduce((acc, r) => acc + r.qtyP1, 0);
     const totalQtyP2 = comparisonRows.reduce((acc, r) => acc + r.qtyP2, 0);
-    return { total, cocok, selisih, satuProses, totalQtyP1, totalQtyP2 };
+    const totalSelisihRp = comparisonRows.reduce(
+      (acc, r) => acc + r.selisihRp,
+      0
+    );
+    return {
+      total,
+      cocok,
+      selisih,
+      satuProses,
+      totalQtyP1,
+      totalQtyP2,
+      totalSelisihRp,
+    };
   }, [comparisonRows]);
 
   const filteredRows = useMemo(() => {
@@ -649,8 +671,154 @@ export default function RekonsiliasiOpnamePage() {
     URL.revokeObjectURL(url);
   };
 
+  // Cetak PDF Bersih seperti Faktur Penjualan (tanpa navbar & bottom bar)
   const handlePrintPDF = () => {
-    window.print();
+    if (filteredRows.length === 0) return;
+    const printWin = window.open("", "_blank", "width=950,height=950");
+    if (!printWin) {
+      setNoticeModal({
+        title: "Pop-up Diblokir",
+        message:
+          "Izinkan pop-up pada browser Anda untuk mencetak atau menyimpan laporan sebagai PDF.",
+      });
+      return;
+    }
+
+    const rowsHtml = filteredRows
+      .map((row, idx) => {
+        const isSelisih = row.status !== "COCOK" || row.selisih !== 0;
+        const rowStyle = isSelisih
+          ? "background:#fef2f2;color:#b91c1c;font-weight:700;"
+          : "background:#ffffff;color:#0f172a;";
+        const selisihStr =
+          row.selisih > 0 ? `+${row.selisih}` : String(row.selisih);
+        const selisihRpStr =
+          row.selisihRp > 0
+            ? `+${row.selisihRp.toLocaleString("id-ID")}`
+            : row.selisihRp.toLocaleString("id-ID");
+
+        return `
+          <tr style="${rowStyle}">
+            <td style="text-align:center;">${idx + 1}</td>
+            <td style="font-family:monospace;">${row.kd_br}</td>
+            <td>${row.nama_br}</td>
+            <td style="text-align:center;">${row.satuan}</td>
+            <td style="text-align:right;">${row.hpp.toLocaleString("id-ID")}</td>
+            <td style="text-align:right;">${row.qtyP1}</td>
+            <td style="text-align:right;">${row.qtyP2}</td>
+            <td style="text-align:right;">${selisihStr}</td>
+            <td style="text-align:right;">${selisihRpStr}</td>
+            <td style="text-align:center;">${row.status}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    printWin.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <meta charset="utf-8" />
+          <title>Cek Analisa Opname - ${selectedNoBuku || "OPNAME"}</title>
+          <style>
+            * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+            body { font-family: Arial, Helvetica, sans-serif; color: #111827; padding: 20px; font-size: 11px; margin: 0; }
+            .bismillah { text-align: center; font-size: 18px; font-weight: 700; margin-bottom: 4px; direction: rtl; }
+            .brand { text-align: center; font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 3px; }
+            .title { text-align: center; font-size: 15px; font-weight: 700; letter-spacing: 0.4px; margin-bottom: 10px; }
+            .meta-top { display: flex; justify-content: space-between; border-top: 2px solid #0f172a; border-bottom: 1px solid #cbd5e1; padding: 6px 0; margin-bottom: 10px; font-size: 11px; }
+            .p-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+            .p-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; background: #f8fafc; }
+            .p-title { font-weight: 700; font-size: 11px; margin-bottom: 4px; color: #0f172a; text-transform: uppercase; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 10.5px; }
+            th { border-top: 2px solid #0f172a; border-bottom: 2px solid #0f172a; padding: 6px 5px; background: #f1f5f9; text-align: left; font-size: 10px; }
+            td { border-bottom: 1px solid #e2e8f0; padding: 5px 5px; vertical-align: top; }
+            .summary-bar { display: flex; justify-content: space-between; border-top: 2px solid #0f172a; border-bottom: 1px solid #cbd5e1; padding: 6px 4px; font-weight: 700; font-size: 11px; margin-bottom: 18px; }
+            .sign-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 24px; text-align: center; font-size: 11px; }
+            .sign-space { height: 50px; border-bottom: 1px dotted #64748b; }
+            @media print { body { padding: 8px; } }
+          </style>
+        </head>
+        <body>
+          <div class="bismillah">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</div>
+          <div class="brand">KOPERASI NIAGA ABADI • ${branchSubtitle}</div>
+          <div class="title">LAPORAN CEK ANALISA STOK OPNAME (PROSES 1 VS 2)</div>
+
+          <div class="meta-top">
+            <div>
+              <strong>No. Buku:</strong> ${selectedNoBuku || "-"} &nbsp;|&nbsp;
+              <strong>Filter:</strong> ${activeTab}
+            </div>
+            <div>
+              <strong>Dicetak:</strong> ${getTodayDDMMYYYY()} &nbsp;|&nbsp;
+              <strong>Total Item:</strong> ${counts.total} (Cocok: ${counts.cocok}, <span style="color:#b91c1c;">Selisih: ${counts.selisih}</span>)
+            </div>
+          </div>
+
+          <div class="p-grid">
+            <div class="p-box">
+              <div class="p-title">Proses 1 (${headerP1 ? headerP1.status : "Belum Ada"})</div>
+              ${
+                headerP1
+                  ? `<div>Tanggal: <strong>${formatDateDDMMYYYY(headerP1.tgl_opname)}</strong></div>
+                     <div>Penulis: <strong>${headerP1.penulis}</strong> | Penghitung: <strong>${headerP1.penghitung}</strong> | Pengawas: <strong>${headerP1.pengawas}</strong></div>`
+                  : `<div style="color:#64748b;font-style:italic;">Belum ada data Proses 1</div>`
+              }
+            </div>
+            <div class="p-box">
+              <div class="p-title">Proses 2 (${headerP2 ? headerP2.status : "Belum Ada"})</div>
+              ${
+                headerP2
+                  ? `<div>Tanggal: <strong>${formatDateDDMMYYYY(headerP2.tgl_opname)}</strong></div>
+                     <div>Penulis: <strong>${headerP2.penulis}</strong> | Penghitung: <strong>${headerP2.penghitung}</strong> | Pengawas: <strong>${headerP2.pengawas}</strong></div>`
+                  : `<div style="color:#64748b;font-style:italic;">Belum ada data Proses 2</div>`
+              }
+            </div>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th style="width:28px;text-align:center;">NO</th>
+                <th style="width:68px;">KODE</th>
+                <th>NAMA BARANG</th>
+                <th style="width:42px;text-align:center;">SAT</th>
+                <th style="width:66px;text-align:right;">HPP</th>
+                <th style="width:48px;text-align:right;">QTY P1</th>
+                <th style="width:48px;text-align:right;">QTY P2</th>
+                <th style="width:52px;text-align:right;">SELISIH</th>
+                <th style="width:76px;text-align:right;">SELISIH (RP)</th>
+                <th style="width:66px;text-align:center;">STATUS</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+            </tbody>
+          </table>
+
+          <div class="summary-bar">
+            <span>Total Qty P1: ${counts.totalQtyP1} &nbsp;|&nbsp; Total Qty P2: ${counts.totalQtyP2}</span>
+            <span style="color:${counts.totalSelisihRp !== 0 ? "#b91c1c" : "#0f172a"};">
+              Total Selisih (Rp): ${
+                counts.totalSelisihRp > 0
+                  ? `+Rp ${counts.totalSelisihRp.toLocaleString("id-ID")}`
+                  : `Rp ${counts.totalSelisihRp.toLocaleString("id-ID")}`
+              }
+            </span>
+          </div>
+
+          <div class="sign-grid">
+            <div><div>Penulis Proses 1</div><div class="sign-space"></div></div>
+            <div><div>Penulis Proses 2</div><div class="sign-space"></div></div>
+            <div><div>Pengawas</div><div class="sign-space"></div></div>
+            <div><div>Mengetahui / Admin</div><div class="sign-space"></div></div>
+          </div>
+
+          <script>window.onload = function() { window.print(); };</script>
+        </body>
+      </html>
+    `);
+    printWin.document.close();
   };
 
   const renderStatusBadge = (status: RowStatus) => {
@@ -729,8 +897,7 @@ export default function RekonsiliasiOpnamePage() {
         </title>
       </Head>
 
-      {/* ==================== TAMPILAN LAYAR (NON-PRINT) ==================== */}
-      <div className="print:hidden w-full max-w-6xl mx-auto px-3 sm:px-5 py-4 space-y-4 text-xs pb-24">
+      <div className="w-full max-w-6xl mx-auto px-3 sm:px-5 py-4 space-y-4 text-xs pb-24">
         {/* Header Card */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -895,7 +1062,6 @@ export default function RekonsiliasiOpnamePage() {
                 </button>
               </div>
 
-              {/* Floating Popup Daftar Buku */}
               {showBookPopup && (
                 <div className="absolute right-0 mt-2 w-full sm:w-96 bg-white rounded-2xl border border-slate-200 shadow-xl z-40 overflow-hidden">
                   <div className="p-2.5 border-b border-slate-100 bg-slate-50 flex items-center justify-between gap-2">
@@ -1039,7 +1205,6 @@ export default function RekonsiliasiOpnamePage() {
         {/* Info Header Proses 1 vs Proses 2 */}
         {selectedNoBuku && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {/* Proses 1 Card */}
             <div className="bg-white rounded-2xl border border-emerald-200 p-3.5 shadow-xs space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-extrabold text-emerald-700 text-xs uppercase">
@@ -1089,7 +1254,6 @@ export default function RekonsiliasiOpnamePage() {
               )}
             </div>
 
-            {/* Proses 2 Card */}
             <div className="bg-white rounded-2xl border border-indigo-200 p-3.5 shadow-xs space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-extrabold text-indigo-700 text-xs uppercase">
@@ -1185,7 +1349,6 @@ export default function RekonsiliasiOpnamePage() {
         {/* Filter Tabs + Tabel Desktop + Card Mobile */}
         {selectedNoBuku && (
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            {/* Bar Filter */}
             <div className="p-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
@@ -1264,7 +1427,6 @@ export default function RekonsiliasiOpnamePage() {
               </div>
             ) : (
               <>
-                {/* Tabel Desktop */}
                 <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
@@ -1348,7 +1510,6 @@ export default function RekonsiliasiOpnamePage() {
                   </table>
                 </div>
 
-                {/* Card Mobile */}
                 <div className="md:hidden divide-y divide-slate-100">
                   {filteredRows.map((row, idx) => {
                     const isDiff = row.status !== "COCOK";
@@ -1412,155 +1573,26 @@ export default function RekonsiliasiOpnamePage() {
         )}
       </div>
 
-      {/* ==================== TAMPILAN CETAK PDF (A4) ==================== */}
-      <div className="hidden print:block p-4 text-[11px] text-slate-900 bg-white">
-        <div className="flex items-start justify-between border-b-2 border-slate-800 pb-2 mb-3">
-          <div>
-            <h1 className="text-sm font-extrabold uppercase">
-              LAPORAN CEK ANALISA STOK OPNAME (PROSES 1 VS 2)
-            </h1>
-            <p className="text-[10px] text-slate-700">
-              KOPERASI NIAGA ABADI • No Buku:{" "}
-              <span className="font-bold">{selectedNoBuku || "-"}</span>
+      {/* Modal Notice Pengganti alert() */}
+      {noticeModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-3 text-center">
+            <h3 className="text-base font-bold text-slate-800">
+              {noticeModal.title}
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-600">
+              {noticeModal.message}
             </p>
-          </div>
-          <div className="text-right text-[10px]">
-            <p>Dicetak: {getTodayDDMMYYYY()}</p>
-            <p className="font-semibold">
-              Total Item: {counts.total} | Cocok: {counts.cocok} | Selisih:{" "}
-              <span className="text-red-700 font-bold">{counts.selisih}</span>
-            </p>
+            <button
+              type="button"
+              onClick={() => setNoticeModal(null)}
+              className="w-full py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700"
+            >
+              OK
+            </button>
           </div>
         </div>
-
-        {/* Ringkasan Header P1 & P2 */}
-        <div className="grid grid-cols-2 gap-3 mb-3 text-[10px]">
-          <div className="border border-slate-400 rounded p-2">
-            <p className="font-bold uppercase mb-0.5">PROSES 1</p>
-            {headerP1 ? (
-              <>
-                <p>Tanggal: {formatDateDDMMYYYY(headerP1.tgl_opname)}</p>
-                <p>
-                  Penulis: {headerP1.penulis} | Penghitung:{" "}
-                  {headerP1.penghitung} | Pengawas: {headerP1.pengawas}
-                </p>
-              </>
-            ) : (
-              <p className="italic text-slate-500">Belum ada data Proses 1</p>
-            )}
-          </div>
-          <div className="border border-slate-400 rounded p-2">
-            <p className="font-bold uppercase mb-0.5">PROSES 2</p>
-            {headerP2 ? (
-              <>
-                <p>Tanggal: {formatDateDDMMYYYY(headerP2.tgl_opname)}</p>
-                <p>
-                  Penulis: {headerP2.penulis} | Penghitung:{" "}
-                  {headerP2.penghitung} | Pengawas: {headerP2.pengawas}
-                </p>
-              </>
-            ) : (
-              <p className="italic text-slate-500">Belum ada data Proses 2</p>
-            )}
-          </div>
-        </div>
-
-        {/* Tabel Cetak PDF (Baris Selisih Tebal + Merah) */}
-        <table className="w-full border-collapse text-[10px]">
-          <thead>
-            <tr className="bg-slate-100 font-bold text-slate-900">
-              <th className="border border-slate-500 px-1.5 py-1 text-center w-8">
-                NO
-              </th>
-              <th className="border border-slate-500 px-1.5 py-1 text-left w-20">
-                KODE
-              </th>
-              <th className="border border-slate-500 px-1.5 py-1 text-left">
-                NAMA BARANG
-              </th>
-              <th className="border border-slate-500 px-1.5 py-1 text-center w-12">
-                SAT
-              </th>
-              <th className="border border-slate-500 px-1.5 py-1 text-right w-16">
-                HPP
-              </th>
-              <th className="border border-slate-500 px-1.5 py-1 text-right w-12">
-                QTY P1
-              </th>
-              <th className="border border-slate-500 px-1.5 py-1 text-right w-12">
-                QTY P2
-              </th>
-              <th className="border border-slate-500 px-1.5 py-1 text-right w-14">
-                SELISIH
-              </th>
-              <th className="border border-slate-500 px-1.5 py-1 text-center w-16">
-                STATUS
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {filteredRows.map((row, idx) => {
-              const isSelisih = row.status !== "COCOK" || row.selisih !== 0;
-              return (
-                <tr
-                  key={row.kd_br}
-                  className={
-                    isSelisih
-                      ? "bg-red-50 text-red-700 font-bold"
-                      : "bg-white text-slate-900"
-                  }
-                >
-                  <td className="border border-slate-500 px-1.5 py-1 text-center font-mono">
-                    {idx + 1}
-                  </td>
-                  <td className="border border-slate-500 px-1.5 py-1 font-mono">
-                    {row.kd_br}
-                  </td>
-                  <td className="border border-slate-500 px-1.5 py-1">
-                    {row.nama_br}
-                  </td>
-                  <td className="border border-slate-500 px-1.5 py-1 text-center">
-                    {row.satuan}
-                  </td>
-                  <td className="border border-slate-500 px-1.5 py-1 text-right font-mono">
-                    {row.hpp.toLocaleString("id-ID")}
-                  </td>
-                  <td className="border border-slate-500 px-1.5 py-1 text-right font-mono">
-                    {row.qtyP1}
-                  </td>
-                  <td className="border border-slate-500 px-1.5 py-1 text-right font-mono">
-                    {row.qtyP2}
-                  </td>
-                  <td
-                    className={`border border-slate-500 px-1.5 py-1 text-right font-mono ${
-                      isSelisih ? "text-red-700 font-extrabold" : ""
-                    }`}
-                  >
-                    {row.selisih > 0 ? `+${row.selisih}` : row.selisih}
-                  </td>
-                  <td
-                    className={`border border-slate-500 px-1.5 py-1 text-center ${
-                      isSelisih ? "text-red-700 font-extrabold" : ""
-                    }`}
-                  >
-                    {row.status}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Paksa Chrome mencetak warna & background merah saat Simpan sebagai PDF */}
-      <style jsx global>{`
-        @media print {
-          * {
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-        }
-      `}</style>
+      )}
     </Layout>
   );
 }
