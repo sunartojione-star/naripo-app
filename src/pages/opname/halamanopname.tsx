@@ -20,6 +20,7 @@ import {
   FiInfo,
   FiLayers,
   FiRefreshCw,
+  FiFolder,
 } from "react-icons/fi";
 
 interface Barang {
@@ -57,7 +58,19 @@ interface P1BookOption {
   alreadyInP2: boolean;
 }
 
+interface SavedOpnameSummary {
+  no_buku: string;
+  tgl_opname: string;
+  penulis: string;
+  penghitung: string;
+  pengawas: string;
+  ket: string;
+  total: number;
+  status: string;
+}
+
 type OpnameStage = 1 | 2;
+type FormMode = "create" | "edit";
 
 const QUICK_PAGE_STEP = 5;
 
@@ -69,10 +82,20 @@ const getTodayLocalDate = (): string => {
   return `${year}-${month}-${day}`;
 };
 
+const normalizeDateInput = (raw: string | undefined | null): string => {
+  const s = String(raw || "").trim();
+  if (!s) return getTodayLocalDate();
+  const datePart = s.split("T")[0].split(" ")[0];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
+    return datePart;
+  }
+  return getTodayLocalDate();
+};
+
 const formatShortDate = (raw: string): string => {
   const s = String(raw || "").trim();
   if (!s) return "";
-  const datePart = s.split("T")[0];
+  const datePart = s.split("T")[0].split(" ")[0];
   const parts = datePart.split("-");
   if (parts.length === 3) {
     return `${parts[2]}/${parts[1]}/${parts[0]}`;
@@ -110,6 +133,18 @@ export default function HalamanOpname() {
   // Tahap Opname: Proses 1 (/master-opname-2) atau Proses 2 (/master-opname)
   const [opnameStage, setOpnameStage] = useState<OpnameStage>(1);
 
+  // Mode Form: Input Baru (create) atau Edit Opname Tersimpan (edit)
+  const [formMode, setFormMode] = useState<FormMode>("create");
+  const [editingNoBuku, setEditingNoBuku] = useState<string | null>(null);
+
+  // Modal Pilih Buku untuk Edit
+  const [showEditPickerModal, setShowEditPickerModal] =
+    useState<boolean>(false);
+  const [editBookList, setEditBookList] = useState<SavedOpnameSummary[]>([]);
+  const [editBookSearch, setEditBookSearch] = useState<string>("");
+  const [loadingEditBooks, setLoadingEditBooks] = useState<boolean>(false);
+  const [loadingEditDetails, setLoadingEditDetails] = useState<boolean>(false);
+
   // Header State
   const [noBuku, setNoBuku] = useState<string>("");
   const [noBukuExists, setNoBukuExists] = useState<boolean>(false);
@@ -131,6 +166,7 @@ export default function HalamanOpname() {
   // Ref Tabel & Input (Pisah antara HP dan PC agar .focus() tidak salah sasaran)
   const tableContainerRef = useRef<HTMLDivElement>(null);
   const quickInputRef = useRef<HTMLInputElement>(null);
+  const editSearchInputRef = useRef<HTMLInputElement>(null);
   const mobileQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const desktopQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const quickOptionRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -209,7 +245,6 @@ export default function HalamanOpname() {
     try {
       const parsed = JSON.parse(savedData);
       setNoBuku(parsed.noBuku || "");
-      // Selalu sesuaikan tanggal ke hari ini agar tidak tertinggal tanggal draft lama
       setTanggal(today);
       setPenulis(parsed.penulis || "");
       setPenghitung(parsed.penghitung || "");
@@ -230,6 +265,20 @@ export default function HalamanOpname() {
       console.error("Gagal parsing localStorage draft:", e);
       setTanggal(today);
     }
+  };
+
+  const saveCurrentCreateDraft = (stage: OpnameStage) => {
+    if (formMode !== "create") return;
+    const draftData = {
+      noBuku,
+      tanggal,
+      penulis,
+      penghitung,
+      pengawas,
+      catatan,
+      items,
+    };
+    localStorage.setItem(getDraftStorageKey(stage), JSON.stringify(draftData));
   };
 
   // Cek hak akses: input opname untuk admin, pengurus, dan karyawan; CEK ANALISA hanya admin & pengurus
@@ -291,6 +340,7 @@ export default function HalamanOpname() {
         showCameraModal ||
         showQuickDropdown ||
         showSaveConfirmModal ||
+        showEditPickerModal ||
         saveFeedbackModal !== null
       ) {
         return;
@@ -312,10 +362,10 @@ export default function HalamanOpname() {
     showCameraModal,
     showQuickDropdown,
     showSaveConfirmModal,
+    showEditPickerModal,
     saveFeedbackModal,
   ]);
 
-  // Reset & auto-scroll highlight dropdown pencarian barang
   useEffect(() => {
     setQuickHighlight(0);
   }, [quickResults]);
@@ -328,7 +378,6 @@ export default function HalamanOpname() {
     }
   }, [quickHighlight, showQuickDropdown]);
 
-  // Bersihkan timer, request, dan stream kamera jika komponen di-unmount
   useEffect(() => {
     return () => {
       if (quickSearchTimerRef.current) {
@@ -355,9 +404,9 @@ export default function HalamanOpname() {
     setIsMounted(true);
   }, []);
 
-  // Simpan otomatis ke localStorage sesuai tahap aktif setiap ada perubahan
+  // Simpan otomatis ke localStorage hanya saat mode Input Baru (create)
   useEffect(() => {
-    if (!isMounted) return;
+    if (!isMounted || formMode !== "create") return;
     const draftData = {
       noBuku,
       tanggal,
@@ -380,6 +429,7 @@ export default function HalamanOpname() {
     catatan,
     items,
     opnameStage,
+    formMode,
     isMounted,
   ]);
 
@@ -460,23 +510,180 @@ export default function HalamanOpname() {
     }
   }, [isMounted, authChecked, opnameStage]);
 
+  // Ambil daftar opname yang bisa diedit (status BELUM GABUNG) untuk tahap aktif
+  const loadEditableBooks = async (
+    stage: OpnameStage = opnameStage,
+    keyword = ""
+  ) => {
+    const token =
+      localStorage.getItem("token") || localStorage.getItem("auth_token");
+    if (!token) return;
+
+    setLoadingEditBooks(true);
+    try {
+      const endpoint = getStageEndpoint(stage);
+      const params = new URLSearchParams({
+        status: "BELUM GABUNG",
+        limit: "100",
+      });
+      if (keyword.trim()) {
+        params.set("search", keyword.trim());
+      }
+
+      const res = await fetch(`${apiUrl}/${endpoint}?${params.toString()}`, {
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (res.status === 401) {
+        router.replace("/login");
+        return;
+      }
+
+      const json = await res.json().catch(() => null);
+      const rawList = Array.isArray(json?.data)
+        ? json.data
+        : Array.isArray(json)
+        ? json
+        : [];
+
+      const mapped: SavedOpnameSummary[] = rawList.map((r: any) => ({
+        no_buku: String(r?.no_buku || "").trim().toUpperCase(),
+        tgl_opname: String(r?.tgl_opname || r?.tanggal || ""),
+        penulis: String(r?.penulis || "").trim().toUpperCase(),
+        penghitung: String(r?.penghitung || "").trim().toUpperCase(),
+        pengawas: String(r?.pengawas || "").trim().toUpperCase(),
+        ket: String(r?.Ket ?? r?.ket ?? "-"),
+        total: Number(r?.total ?? 0) || 0,
+        status: String(r?.status ?? r?.STATUS ?? "BELUM GABUNG").trim(),
+      }));
+
+      setEditBookList(mapped.filter((b) => b.no_buku !== ""));
+    } catch (err) {
+      console.error("Gagal memuat daftar buku untuk edit:", err);
+      setEditBookList([]);
+    } finally {
+      setLoadingEditBooks(false);
+    }
+  };
+
+  // Buka Modal Pilih Buku Edit
+  const handleOpenEditMode = () => {
+    if (loading || loadingEditDetails) return;
+    saveCurrentCreateDraft(opnameStage);
+    setEditBookSearch("");
+    setShowEditPickerModal(true);
+    loadEditableBooks(opnameStage, "");
+  };
+
+  // Kembali ke mode Input Baru
+  const handleSwitchToCreateMode = () => {
+    if (loading || loadingEditDetails) return;
+    setFormMode("create");
+    setEditingNoBuku(null);
+    setNoBukuExists(false);
+    setStage1ExistsForP2(null);
+    setQuickKeyword("");
+    setQuickResults([]);
+    setShowQuickDropdown(false);
+    applyDraftFromStorage(opnameStage);
+    focusQuickInput();
+  };
+
+  // Pilih salah satu No Buku dan muat header + detail item dari backend
+  const handleSelectBookForEdit = async (book: SavedOpnameSummary) => {
+    const token =
+      localStorage.getItem("token") || localStorage.getItem("auth_token");
+    if (!token) return;
+
+    setLoadingEditDetails(true);
+    try {
+      const endpoint = getStageEndpoint(opnameStage);
+      const res = await fetch(
+        `${apiUrl}/${endpoint}/${encodeURIComponent(book.no_buku)}/details`,
+        {
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setSaveFeedbackModal({
+          type: "error",
+          title: "Gagal Memuat Data",
+          message:
+            json?.message ||
+            `Gagal mengambil detail opname No. Buku "${book.no_buku}".`,
+        });
+        return;
+      }
+
+      const header = json?.header || book;
+      const rawDetails = Array.isArray(json?.data) ? json.data : [];
+
+      const loadedItems: DetailItem[] = rawDetails.map(
+        (d: any, idx: number) => {
+          const hppVal = Number(d?.nilai ?? d?.harga ?? d?.hpp ?? 0) || 0;
+          const qtyVal = Number(d?.qty ?? d?.QTY ?? 0) || 0;
+          const subVal =
+            Number(d?.subtotal ?? d?.sub_total ?? hppVal * qtyVal) || 0;
+          return {
+            no_urut: idx + 1,
+            kd_br: String(d?.kd_br ?? d?.KD_BR ?? "").trim(),
+            nama_br: String(
+              d?.nama_br ?? d?.nama ?? d?.barang?.nama ?? "-"
+            ).trim(),
+            satuan: String(
+              d?.satuan ?? d?.SAT ?? d?.barang?.satuan ?? "-"
+            ).trim(),
+            hpp: hppVal,
+            qty: qtyVal,
+            sub_total: subVal,
+          };
+        }
+      );
+
+      setFormMode("edit");
+      setEditingNoBuku(book.no_buku);
+      setNoBuku(book.no_buku);
+      setNoBukuExists(false);
+      setStage1ExistsForP2(null);
+      setTanggal(
+        normalizeDateInput(header?.tgl_opname || header?.tanggal || book.tgl_opname)
+      );
+      setPenulis(String(header?.penulis ?? book.penulis ?? "").toUpperCase());
+      setPenghitung(
+        String(header?.penghitung ?? book.penghitung ?? "").toUpperCase()
+      );
+      setPengawas(String(header?.pengawas ?? book.pengawas ?? "").toUpperCase());
+      setCatatan(String(header?.Ket ?? header?.ket ?? book.ket ?? "-") || "-");
+      setItems(loadedItems);
+      setShowEditPickerModal(false);
+      focusQuickInput();
+    } catch (err) {
+      console.error("Error muat detail edit:", err);
+      setSaveFeedbackModal({
+        type: "error",
+        title: "Gagal Memuat Data",
+        message: "Terjadi kesalahan koneksi saat mengambil detail opname.",
+      });
+    } finally {
+      setLoadingEditDetails(false);
+    }
+  };
+
   const handleStageChange = (nextStage: OpnameStage) => {
-    if (nextStage === opnameStage || loading) return;
+    if (nextStage === opnameStage || loading || loadingEditDetails) return;
 
-    const currentDraft = {
-      noBuku,
-      tanggal,
-      penulis,
-      penghitung,
-      pengawas,
-      catatan,
-      items,
-    };
-    localStorage.setItem(
-      getDraftStorageKey(opnameStage),
-      JSON.stringify(currentDraft)
-    );
+    saveCurrentCreateDraft(opnameStage);
 
+    setFormMode("create");
+    setEditingNoBuku(null);
     setNoBukuExists(false);
     setStage1ExistsForP2(null);
     setQuickKeyword("");
@@ -521,11 +728,16 @@ export default function HalamanOpname() {
     return false;
   };
 
-  // Cek duplikat No Buku ke backend sesuai tahap aktif
+  // Cek duplikat No Buku ke backend sesuai tahap aktif (khusus mode create)
   const checkDuplicateNoBuku = async (
     rawVal: string,
     stage: OpnameStage = opnameStage
   ): Promise<boolean> => {
+    if (formMode === "edit") {
+      setNoBukuExists(false);
+      return false;
+    }
+
     const normalized = rawVal.trim().toUpperCase();
     if (!normalized) {
       setNoBukuExists(false);
@@ -567,7 +779,7 @@ export default function HalamanOpname() {
   };
 
   useEffect(() => {
-    if (!isMounted) return;
+    if (!isMounted || formMode === "edit") return;
     const normalized = noBuku.trim();
     if (!normalized) {
       setNoBukuExists(false);
@@ -580,7 +792,7 @@ export default function HalamanOpname() {
     }, 450);
 
     return () => clearTimeout(timer);
-  }, [noBuku, opnameStage, isMounted]);
+  }, [noBuku, opnameStage, formMode, isMounted]);
 
   const playBeep = () => {
     try {
@@ -599,7 +811,6 @@ export default function HalamanOpname() {
     } catch (e) {}
   };
 
-  // Tambah Barang ke Keranjang Opname (Muncul hanya saat diketik/scan)
   const addItemToKeranjang = (barang: Barang) => {
     if (quickSearchTimerRef.current) {
       clearTimeout(quickSearchTimerRef.current);
@@ -642,7 +853,6 @@ export default function HalamanOpname() {
     }, 60);
   };
 
-  // Ambil SEMUA hasil pencarian barang (multi-halaman paralel jika dipaginasi server)
   const fetchAllMatchingBarangs = async (
     keyword: string,
     signal?: AbortSignal
@@ -725,7 +935,6 @@ export default function HalamanOpname() {
     });
   };
 
-  // Live Search & Scan dengan Alat Barcode di Laptop
   const handleQuickSearchChange = (keyword: string) => {
     setQuickKeyword(keyword);
     const trimmed = keyword.trim();
@@ -787,7 +996,6 @@ export default function HalamanOpname() {
     }, 150);
   };
 
-  // Handler Keyboard (Panah, PgUp/PgDn, Home/End, Enter, Esc) pada Input Pencarian Cepat
   const handleQuickSearchKeyDown = async (
     e: React.KeyboardEvent<HTMLInputElement>
   ) => {
@@ -877,7 +1085,6 @@ export default function HalamanOpname() {
     }
   };
 
-  // Fungsi Mulai Scan Menggunakan Kamera HP
   const startCamera = async () => {
     setCameraError("");
     setShowCameraModal(true);
@@ -1019,7 +1226,7 @@ export default function HalamanOpname() {
     }, 500);
   };
 
-  // Langkah 1: Validasi lalu buka Popup Konfirmasi Simpan (Batal / OK)
+  // Langkah 1: Validasi lalu buka Popup Konfirmasi Simpan / Update
   const handleRequestSimpan = () => {
     if (loading) return;
 
@@ -1044,11 +1251,24 @@ export default function HalamanOpname() {
       return;
     }
 
-    if (noBukuExists) {
+    if (
+      !penulis.trim() ||
+      !penghitung.trim() ||
+      !pengawas.trim()
+    ) {
+      setSaveFeedbackModal({
+        type: "warning",
+        title: "Data Petugas Belum Lengkap",
+        message: "Penulis, Penghitung, dan Pengawas wajib diisi.",
+      });
+      return;
+    }
+
+    if (formMode === "create" && noBukuExists) {
       setSaveFeedbackModal({
         type: "error",
         title: "Nomor Buku Duplikat",
-        message: `Nomor Buku "${cleanNoBuku}" sudah ada di Proses ${opnameStage}! Tidak bisa input nomor buku yang sama pada tahap yang sama.`,
+        message: `Nomor Buku "${cleanNoBuku}" sudah ada di Proses ${opnameStage}! Gunakan menu Edit jika ingin mengubahnya.`,
       });
       return;
     }
@@ -1065,7 +1285,7 @@ export default function HalamanOpname() {
     setShowSaveConfirmModal(true);
   };
 
-  // Langkah 2: Eksekusi Simpan ke Server setelah user menekan OK
+  // Langkah 2: Eksekusi Simpan (POST) atau Update (PUT) ke Server
   const executeSimpan = async () => {
     if (loading) return;
 
@@ -1081,7 +1301,11 @@ export default function HalamanOpname() {
       return;
     }
 
-    const cleanNoBuku = noBuku.trim().toUpperCase();
+    const isEdit = formMode === "edit" && editingNoBuku !== null;
+    const cleanNoBuku = isEdit
+      ? editingNoBuku
+      : noBuku.trim().toUpperCase();
+
     if (!cleanNoBuku || items.length === 0) {
       setShowSaveConfirmModal(false);
       return;
@@ -1090,15 +1314,18 @@ export default function HalamanOpname() {
     setShowSaveConfirmModal(false);
     setLoading(true);
     try {
-      const isDup =
-        noBukuExists || (await checkDuplicateNoBuku(cleanNoBuku, opnameStage));
-      if (isDup) {
-        setSaveFeedbackModal({
-          type: "error",
-          title: "Nomor Buku Duplikat",
-          message: `Nomor Buku "${cleanNoBuku}" sudah ada di Proses ${opnameStage}! Tidak bisa input nomor buku yang sama pada tahap yang sama.`,
-        });
-        return;
+      if (!isEdit) {
+        const isDup =
+          noBukuExists ||
+          (await checkDuplicateNoBuku(cleanNoBuku, opnameStage));
+        if (isDup) {
+          setSaveFeedbackModal({
+            type: "error",
+            title: "Nomor Buku Duplikat",
+            message: `Nomor Buku "${cleanNoBuku}" sudah ada di Proses ${opnameStage}! Gunakan menu Edit jika ingin mengubahnya.`,
+          });
+          return;
+        }
       }
 
       const payload = {
@@ -1122,8 +1349,13 @@ export default function HalamanOpname() {
       };
 
       const endpoint = getStageEndpoint(opnameStage);
-      const res = await fetch(`${apiUrl}/${endpoint}`, {
-        method: "POST",
+      const url = isEdit
+        ? `${apiUrl}/${endpoint}/${encodeURIComponent(cleanNoBuku)}`
+        : `${apiUrl}/${endpoint}`;
+      const method = isEdit ? "PUT" : "POST";
+
+      const res = await fetch(url, {
+        method,
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
@@ -1137,25 +1369,40 @@ export default function HalamanOpname() {
       if (res.ok && result?.success) {
         const savedItemCount = items.length;
         const savedTotalQty = totalQty;
-        localStorage.removeItem(getDraftStorageKey(opnameStage));
-        setItems([]);
-        setNoBuku("");
-        setTanggal(getTodayLocalDate());
-        setNoBukuExists(false);
-        setStage1ExistsForP2(null);
-        setCatatan("-");
+
+        if (isEdit) {
+          setFormMode("create");
+          setEditingNoBuku(null);
+          applyDraftFromStorage(opnameStage);
+        } else {
+          localStorage.removeItem(getDraftStorageKey(opnameStage));
+          setItems([]);
+          setNoBuku("");
+          setTanggal(getTodayLocalDate());
+          setNoBukuExists(false);
+          setStage1ExistsForP2(null);
+          setCatatan("-");
+        }
+
         if (opnameStage === 2) {
           loadP1BookOptions();
         }
+
         setSaveFeedbackModal({
           type: "success",
-          title: `Stok Opname Proses ${opnameStage} Tersimpan`,
-          message: `Data opname Proses ${opnameStage} No. Buku "${cleanNoBuku}" (${savedItemCount} item, ${formatAngka(
-            savedTotalQty
-          )} qty) berhasil disimpan ke server.`,
+          title: isEdit
+            ? `Opname Proses ${opnameStage} Diperbarui`
+            : `Stok Opname Proses ${opnameStage} Tersimpan`,
+          message: isEdit
+            ? `Perubahan opname Proses ${opnameStage} No. Buku "${cleanNoBuku}" (${savedItemCount} item, ${formatAngka(
+                savedTotalQty
+              )} qty) berhasil disimpan.`
+            : `Data opname Proses ${opnameStage} No. Buku "${cleanNoBuku}" (${savedItemCount} item, ${formatAngka(
+                savedTotalQty
+              )} qty) berhasil disimpan ke server.`,
         });
       } else {
-        if (res.status === 409 || res.status === 422) {
+        if (!isEdit && (res.status === 409 || res.status === 422)) {
           const msg = String(result?.message || "");
           if (
             msg.toLowerCase().includes("buku") ||
@@ -1166,15 +1413,19 @@ export default function HalamanOpname() {
         }
         setSaveFeedbackModal({
           type: "error",
-          title: "Gagal Menyimpan",
-          message: result?.message || "Gagal menyimpan data opname.",
+          title: isEdit ? "Gagal Memperbarui" : "Gagal Menyimpan",
+          message:
+            result?.message ||
+            (isEdit
+              ? "Gagal memperbarui data opname."
+              : "Gagal menyimpan data opname."),
         });
       }
     } catch (err: any) {
       console.error("Error simpan opname:", err);
       setSaveFeedbackModal({
         type: "error",
-        title: "Gagal Menyimpan",
+        title: isEdit ? "Gagal Memperbarui" : "Gagal Menyimpan",
         message: "Terjadi kesalahan koneksi ke server.",
       });
     } finally {
@@ -1209,6 +1460,8 @@ export default function HalamanOpname() {
       )}`
     : "/opname/rekonsiliasi";
 
+  const isEditMode = formMode === "edit" && editingNoBuku !== null;
+
   return (
     <Layout>
       <style jsx global>{`
@@ -1232,39 +1485,53 @@ export default function HalamanOpname() {
 
       {/* TAMPILAN LAYAR NORMAL (TEMA TERANG) */}
       <div className="no-print max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-6 pb-20 lg:pb-8 bg-slate-50 text-slate-800 rounded-2xl shadow-sm border border-slate-200">
-        {/* Header Title & Pemilih Proses 1 / Proses 2 + Link CEK ANALISA (Admin/Pengurus) */}
+        {/* Header Title & Pemilih Proses 1 / Proses 2 + Mode Input / Edit + Link CEK ANALISA */}
         <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 mb-2.5 sm:mb-4 shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5">
               <div
                 className={`p-2 sm:p-2.5 rounded-lg text-white shadow-sm shrink-0 ${
-                  opnameStage === 1
+                  isEditMode
+                    ? "bg-gradient-to-tr from-amber-600 to-orange-500"
+                    : opnameStage === 1
                     ? "bg-gradient-to-tr from-teal-700 to-emerald-500"
                     : "bg-gradient-to-tr from-indigo-700 to-blue-500"
                 }`}
               >
-                <FiClipboard className="w-5 h-5 sm:w-6 sm:h-6" />
+                {isEditMode ? (
+                  <FiEdit2 className="w-5 h-5 sm:w-6 sm:h-6" />
+                ) : (
+                  <FiClipboard className="w-5 h-5 sm:w-6 sm:h-6" />
+                )}
               </div>
               <div>
                 <h1 className="text-base sm:text-xl font-bold tracking-wide text-slate-900 leading-tight">
-                  Proses Stok Opname Master
+                  {isEditMode
+                    ? `Edit Stok Opname (${editingNoBuku})`
+                    : "Proses Stok Opname Master"}
                 </h1>
                 <p
                   className={`text-[11px] sm:text-xs font-semibold tracking-wider ${
-                    opnameStage === 1 ? "text-teal-700" : "text-indigo-700"
+                    isEditMode
+                      ? "text-amber-700"
+                      : opnameStage === 1
+                      ? "text-teal-700"
+                      : "text-indigo-700"
                   }`}
                 >
-                  -BARANG • PROSES {opnameStage}-
+                  -BARANG • PROSES {opnameStage}
+                  {isEditMode ? " • MODE EDIT" : ""}-
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {/* Switcher Proses 1 / Proses 2 */}
               <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
                 <button
                   type="button"
                   onClick={() => handleStageChange(1)}
-                  disabled={loading}
+                  disabled={loading || loadingEditDetails}
                   className={`px-3 py-1 rounded-md text-[11px] sm:text-xs font-bold transition ${
                     opnameStage === 1
                       ? "bg-teal-600 text-white shadow-xs"
@@ -1276,7 +1543,7 @@ export default function HalamanOpname() {
                 <button
                   type="button"
                   onClick={() => handleStageChange(2)}
-                  disabled={loading}
+                  disabled={loading || loadingEditDetails}
                   className={`px-3 py-1 rounded-md text-[11px] sm:text-xs font-bold transition ${
                     opnameStage === 2
                       ? "bg-indigo-600 text-white shadow-xs"
@@ -1284,6 +1551,36 @@ export default function HalamanOpname() {
                   }`}
                 >
                   Proses 2
+                </button>
+              </div>
+
+              {/* Menu Mode: Input Baru vs Edit Data */}
+              <div className="inline-flex rounded-lg border border-amber-200 bg-amber-50/70 p-0.5">
+                <button
+                  type="button"
+                  onClick={handleSwitchToCreateMode}
+                  disabled={loading || loadingEditDetails}
+                  className={`px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
+                    !isEditMode
+                      ? "bg-white text-slate-900 shadow-xs border border-slate-200"
+                      : "text-amber-800 hover:text-amber-950"
+                  }`}
+                >
+                  <FiPlus className="w-3.5 h-3.5" />
+                  Input Baru
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenEditMode}
+                  disabled={loading || loadingEditDetails}
+                  className={`px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
+                    isEditMode
+                      ? "bg-amber-600 text-white shadow-xs"
+                      : "text-amber-800 hover:bg-amber-100"
+                  }`}
+                >
+                  <FiEdit2 className="w-3.5 h-3.5" />
+                  {isEditMode ? "Pilih Buku Lain" : "Edit Opname"}
                 </button>
               </div>
 
@@ -1297,13 +1594,54 @@ export default function HalamanOpname() {
                 </Link>
               )}
 
-              <span className="inline-flex items-center gap-1.5 text-[10px] sm:text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full font-semibold">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                Draft P{opnameStage} Tersimpan Otomatis
-              </span>
+              {isEditMode ? (
+                <button
+                  type="button"
+                  onClick={handleSwitchToCreateMode}
+                  className="inline-flex items-center gap-1 text-[10px] sm:text-xs text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-full font-semibold transition"
+                >
+                  <FiX className="w-3 h-3" />
+                  Batal Edit
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-[10px] sm:text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full font-semibold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                  Draft P{opnameStage} Tersimpan Otomatis
+                </span>
+              )}
             </div>
           </div>
         </div>
+
+        {/* Banner Informasi Mode Edit */}
+        {isEditMode && (
+          <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-xl px-3 py-2 mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <FiInfo className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                Sedang mengedit data tersimpan{" "}
+                <strong className="font-mono">{editingNoBuku}</strong> (Proses{" "}
+                {opnameStage}). Draft Input Baru Anda tetap aman tersimpan.
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleOpenEditMode}
+                className="text-amber-800 hover:text-amber-950 font-bold underline"
+              >
+                Ganti No. Buku
+              </button>
+              <button
+                type="button"
+                onClick={handleSwitchToCreateMode}
+                className="text-slate-600 hover:text-slate-900 font-semibold"
+              >
+                Kembali ke Input Baru
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* STICKY WRAPPER: FORM HEADER + SCAN BARCODE */}
         <div className="sticky top-14 sm:top-16 z-30 bg-slate-50/95 backdrop-blur-xs pt-1 pb-2 -mx-2 px-2 sm:-mx-4 sm:px-4">
@@ -1321,19 +1659,26 @@ export default function HalamanOpname() {
                     autoCorrect="off"
                     autoCapitalize="characters"
                     value={noBuku}
-                    onChange={(e) => setNoBuku(e.target.value)}
-                    onBlur={() => checkDuplicateNoBuku(noBuku, opnameStage)}
+                    readOnly={isEditMode}
+                    onChange={(e) => {
+                      if (!isEditMode) setNoBuku(e.target.value);
+                    }}
+                    onBlur={() => {
+                      if (!isEditMode) checkDuplicateNoBuku(noBuku, opnameStage);
+                    }}
                     disabled={loading}
                     placeholder="BK 01..."
-                    className={`flex-1 uppercase bg-slate-50 border rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none text-slate-900 font-semibold ${
-                      noBukuExists
-                        ? "border-red-500 focus:border-red-500 bg-red-50/50"
-                        : "border-slate-300 focus:border-teal-600 focus:bg-white"
+                    className={`flex-1 uppercase border rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none font-semibold ${
+                      isEditMode
+                        ? "bg-amber-50/70 border-amber-300 text-amber-950 cursor-not-allowed"
+                        : noBukuExists
+                        ? "bg-red-50/50 border-red-500 focus:border-red-500 text-slate-900"
+                        : "bg-slate-50 border-slate-300 focus:border-teal-600 focus:bg-white text-slate-900"
                     }`}
                   />
                 </div>
 
-                {opnameStage === 2 && (
+                {!isEditMode && opnameStage === 2 && (
                   <div className="flex items-center gap-1.5 mt-1.5 ml-22 sm:ml-32">
                     <select
                       value={
@@ -1389,18 +1734,19 @@ export default function HalamanOpname() {
                   </div>
                 )}
 
-                {checkingNoBuku && (
+                {!isEditMode && checkingNoBuku && (
                   <p className="text-[10px] text-slate-500 mt-0.5 ml-24 sm:ml-32">
                     Mengecek nomor buku di Proses {opnameStage}...
                   </p>
                 )}
-                {noBukuExists && (
+                {!isEditMode && noBukuExists && (
                   <p className="text-[10px] text-red-600 font-semibold mt-0.5 flex items-center gap-1 ml-24 sm:ml-32">
                     <FiAlertTriangle className="w-3 h-3 shrink-0" />
                     Nomor buku &quot;{noBuku.trim().toUpperCase()}&quot; sudah terdaftar di Proses {opnameStage}!
                   </p>
                 )}
-                {!noBukuExists &&
+                {!isEditMode &&
+                  !noBukuExists &&
                   !checkingNoBuku &&
                   opnameStage === 2 &&
                   noBuku.trim() !== "" &&
@@ -1517,7 +1863,6 @@ export default function HalamanOpname() {
               </button>
             </div>
 
-            {/* Dropdown Rekomendasi Pencarian (Tampil Semua) */}
             {showQuickDropdown && (
               <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl z-40 max-h-[60vh] overflow-y-auto p-1.5 space-y-1">
                 {quickSearching ? (
@@ -1586,7 +1931,8 @@ export default function HalamanOpname() {
         {/* Info Jumlah Barang Dihitung */}
         <div className="flex items-center justify-between text-[11px] sm:text-xs text-slate-600 px-1 mb-2">
           <span className="font-semibold">
-            Daftar Barang Dihitung (Proses {opnameStage})
+            Daftar Barang Dihitung (Proses {opnameStage}
+            {isEditMode ? ` • Edit ${editingNoBuku}` : ""})
           </span>
           <span className="font-bold text-teal-700">
             {items.length} Item ({formatAngka(totalQty)} Qty)
@@ -1858,21 +2204,41 @@ export default function HalamanOpname() {
           </div>
         </div>
 
-        {/* Tombol Simpan & Download PDF */}
+        {/* Tombol Simpan / Update & Download PDF */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3">
           <button
             type="button"
             onClick={handleRequestSimpan}
-            disabled={loading || noBukuExists}
+            disabled={loading || (!isEditMode && noBukuExists)}
             className={`w-full sm:w-auto disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white px-6 py-2.5 rounded-lg font-bold flex items-center justify-center gap-2 shadow-xs transition text-sm sm:text-base ${
-              opnameStage === 1
+              isEditMode
+                ? "bg-amber-600 hover:bg-amber-700"
+                : opnameStage === 1
                 ? "bg-teal-600 hover:bg-teal-700"
                 : "bg-indigo-600 hover:bg-indigo-700"
             }`}
           >
             <FiSave className="w-4 h-4 sm:w-5 sm:h-5" />
-            {loading ? "Menyimpan..." : `Simpan Opname (Proses ${opnameStage})`}
+            {loading
+              ? isEditMode
+                ? "Memperbarui..."
+                : "Menyimpan..."
+              : isEditMode
+              ? `Simpan Perubahan (Proses ${opnameStage})`
+              : `Simpan Opname (Proses ${opnameStage})`}
           </button>
+
+          {isEditMode && (
+            <button
+              type="button"
+              onClick={handleSwitchToCreateMode}
+              disabled={loading}
+              className="w-full sm:w-auto bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 px-5 py-2.5 rounded-lg font-bold flex items-center justify-center gap-2 shadow-xs transition text-sm sm:text-base"
+            >
+              <FiX className="w-4 h-4 sm:w-5 sm:h-5" />
+              Batal Edit
+            </button>
+          )}
 
           <button
             type="button"
@@ -1885,19 +2251,170 @@ export default function HalamanOpname() {
           </button>
         </div>
 
-        {/* MODAL KONFIRMASI SIMPAN OPNAME (BATAL / OK) */}
+        {/* MODAL PILIH BUKU OPNAME UNTUK EDIT */}
+        {showEditPickerModal && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[65] p-3 sm:p-4">
+            <div className="bg-white border border-slate-200 w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[85vh] animate-in fade-in zoom-in-95 duration-150">
+              <div className="p-3.5 sm:p-4 bg-amber-600 text-white flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <FiFolder className="w-5 h-5" />
+                  <div>
+                    <h3 className="font-bold text-sm sm:text-base leading-tight">
+                      Pilih Opname untuk Diedit (Proses {opnameStage})
+                    </h3>
+                    <p className="text-[11px] text-amber-100">
+                      Menampilkan data berstatus BELUM GABUNG
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowEditPickerModal(false)}
+                  className="text-white/80 hover:text-white p-1 rounded-lg"
+                >
+                  <FiX className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Search Bar di dalam Modal */}
+              <div className="p-3 border-b border-slate-200 bg-slate-50">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    editSearchInputRef.current?.blur();
+                    loadEditableBooks(opnameStage, editBookSearch);
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <div className="relative flex-1">
+                    <FiSearch className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      ref={editSearchInputRef}
+                      type="text"
+                      enterKeyHint="search"
+                      value={editBookSearch}
+                      onChange={(e) => setEditBookSearch(e.target.value)}
+                      placeholder="Cari No Buku, Penulis, Penghitung..."
+                      className="w-full bg-white border border-slate-300 rounded-lg pl-9 pr-3 py-1.5 text-xs sm:text-sm text-slate-900 focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loadingEditBooks}
+                    className="bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold shrink-0"
+                  >
+                    Cari
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditBookSearch("");
+                      loadEditableBooks(opnameStage, "");
+                    }}
+                    disabled={loadingEditBooks}
+                    title="Refresh"
+                    className="p-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 shrink-0"
+                  >
+                    <FiRefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        loadingEditBooks ? "animate-spin" : ""
+                      }`}
+                    />
+                  </button>
+                </form>
+              </div>
+
+              {/* Daftar Buku */}
+              <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                {loadingEditBooks || loadingEditDetails ? (
+                  <div className="py-10 text-center text-xs sm:text-sm text-slate-500">
+                    {loadingEditDetails
+                      ? "Memuat detail item opname..."
+                      : "Memuat daftar buku opname..."}
+                  </div>
+                ) : editBookList.length === 0 ? (
+                  <div className="py-10 text-center text-xs sm:text-sm text-slate-500">
+                    Tidak ada data opname BELUM GABUNG pada Proses{" "}
+                    {opnameStage}.
+                  </div>
+                ) : (
+                  editBookList
+                    .filter((b) => {
+                      const q = editBookSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        b.no_buku.toLowerCase().includes(q) ||
+                        b.penulis.toLowerCase().includes(q) ||
+                        b.penghitung.toLowerCase().includes(q) ||
+                        b.pengawas.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((book) => (
+                      <button
+                        key={book.no_buku}
+                        type="button"
+                        onClick={() => handleSelectBookForEdit(book)}
+                        className="w-full text-left bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-400 rounded-xl p-3 transition shadow-2xs flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 mb-0.5">
+                            <span className="font-mono font-extrabold text-sm text-amber-800">
+                              {book.no_buku}
+                            </span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                              {formatShortDate(book.tgl_opname) || "-"}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-600 truncate">
+                            Penulis: <strong>{book.penulis || "-"}</strong> •
+                            Hitung: <strong>{book.penghitung || "-"}</strong>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-[10px] text-slate-400">
+                            Total
+                          </div>
+                          <div className="font-mono font-bold text-xs sm:text-sm text-teal-700">
+                            Rp {formatAngka(book.total)}
+                          </div>
+                        </div>
+                      </button>
+                    ))
+                )}
+              </div>
+
+              <div className="p-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowEditPickerModal(false)}
+                  className="bg-slate-200 hover:bg-slate-300 text-slate-800 px-5 py-1.5 rounded-lg text-xs font-bold"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL KONFIRMASI SIMPAN / UPDATE OPNAME (BATAL / OK) */}
         {showSaveConfirmModal && (
           <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[70] p-4">
             <div className="bg-white border border-slate-200 w-full max-w-md rounded-2xl overflow-hidden shadow-2xl flex flex-col animate-in fade-in zoom-in-95 duration-150">
               <div
                 className={`p-4 text-white flex items-center justify-between ${
-                  opnameStage === 1 ? "bg-teal-700" : "bg-indigo-700"
+                  isEditMode
+                    ? "bg-amber-600"
+                    : opnameStage === 1
+                    ? "bg-teal-700"
+                    : "bg-indigo-700"
                 }`}
               >
                 <div className="flex items-center gap-2">
-                  <FiSave className="w-5 h-5 text-emerald-300" />
+                  <FiSave className="w-5 h-5 text-emerald-200" />
                   <h3 className="font-bold text-sm sm:text-base">
-                    Konfirmasi Simpan Opname (Proses {opnameStage})
+                    {isEditMode
+                      ? `Konfirmasi Update Opname (Proses ${opnameStage})`
+                      : `Konfirmasi Simpan Opname (Proses ${opnameStage})`}
                   </h3>
                 </div>
                 <button
@@ -1911,8 +2428,19 @@ export default function HalamanOpname() {
 
               <div className="p-4 space-y-3 text-xs sm:text-sm text-slate-700">
                 <p className="font-medium text-slate-800">
-                  Apakah Anda yakin ingin menyimpan data stok opname{" "}
-                  <span className="font-bold">Proses {opnameStage}</span> berikut?
+                  {isEditMode ? (
+                    <>
+                      Apakah Anda yakin ingin memperbarui data stok opname{" "}
+                      <span className="font-bold">Proses {opnameStage}</span>{" "}
+                      berikut?
+                    </>
+                  ) : (
+                    <>
+                      Apakah Anda yakin ingin menyimpan data stok opname{" "}
+                      <span className="font-bold">Proses {opnameStage}</span>{" "}
+                      berikut?
+                    </>
+                  )}
                 </p>
 
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5 text-xs">
@@ -1920,10 +2448,14 @@ export default function HalamanOpname() {
                     <span className="text-slate-500">Tahap Opname</span>
                     <span
                       className={`font-bold ${
-                        opnameStage === 1 ? "text-teal-700" : "text-indigo-700"
+                        isEditMode
+                          ? "text-amber-700"
+                          : opnameStage === 1
+                          ? "text-teal-700"
+                          : "text-indigo-700"
                       }`}
                     >
-                      Proses {opnameStage}
+                      Proses {opnameStage} {isEditMode ? "(Edit)" : "(Baru)"}
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">
@@ -1935,7 +2467,7 @@ export default function HalamanOpname() {
                   <div className="flex justify-between gap-2">
                     <span className="text-slate-500">Tanggal</span>
                     <span className="font-semibold text-slate-900">
-                      {tanggal}
+                      {formatShortDate(tanggal)}
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">
@@ -1968,7 +2500,9 @@ export default function HalamanOpname() {
                   onClick={executeSimpan}
                   disabled={loading}
                   className={`flex-1 disabled:bg-slate-300 text-white py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 text-xs sm:text-sm shadow-xs transition active:scale-95 ${
-                    opnameStage === 1
+                    isEditMode
+                      ? "bg-amber-600 hover:bg-amber-700"
+                      : opnameStage === 1
                       ? "bg-teal-600 hover:bg-teal-700"
                       : "bg-indigo-600 hover:bg-indigo-700"
                   }`}
@@ -2214,7 +2748,8 @@ export default function HalamanOpname() {
               {noBuku.trim().toUpperCase() || "-"}
             </div>
             <div>
-              <span className="font-semibold">Tanggal:</span> {tanggal}
+              <span className="font-semibold">Tanggal:</span>{" "}
+              {formatShortDate(tanggal)}
             </div>
           </div>
         </div>
