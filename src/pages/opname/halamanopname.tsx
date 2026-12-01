@@ -83,8 +83,9 @@ const formatShortDate = (raw: string): string => {
 const getDraftStorageKey = (stage: OpnameStage) =>
   stage === 1 ? "opname_draft_data_p1" : "opname_draft_data_p2";
 
+// Proses 1 -> master-opname-2, Proses 2 -> master-opname
 const getStageEndpoint = (stage: OpnameStage) =>
-  stage === 1 ? "master-opname" : "master-opname-2";
+  stage === 1 ? "master-opname-2" : "master-opname";
 
 const getBarangHppTerakhir = (barang: Barang): number => {
   const raw =
@@ -106,7 +107,7 @@ export default function HalamanOpname() {
   const [isMounted, setIsMounted] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
 
-  // Tahap Opname: Proses 1 (/master-opname) atau Proses 2 (/master-opname-2)
+  // Tahap Opname: Proses 1 (/master-opname-2) atau Proses 2 (/master-opname)
   const [opnameStage, setOpnameStage] = useState<OpnameStage>(1);
 
   // Header State
@@ -382,6 +383,7 @@ export default function HalamanOpname() {
     isMounted,
   ]);
 
+  // Ambil daftar No Buku Proses 1 (dari master-opname-2) dan cek yang sudah ada di Proses 2 (master-opname)
   const loadP1BookOptions = async () => {
     const token =
       localStorage.getItem("token") || localStorage.getItem("auth_token");
@@ -396,12 +398,12 @@ export default function HalamanOpname() {
 
       const [resP1, resP2] = await Promise.all([
         fetch(
-          `${apiUrl}/master-opname?status=${encodeURIComponent(
+          `${apiUrl}/master-opname-2?status=${encodeURIComponent(
             "BELUM GABUNG"
           )}&sort=no_buku_asc&limit=100`,
           { headers }
         ),
-        fetch(`${apiUrl}/master-opname-2?limit=100`, { headers }),
+        fetch(`${apiUrl}/master-opname?limit=100`, { headers }),
       ]);
 
       const [jsonP1, jsonP2] = await Promise.all([
@@ -542,7 +544,7 @@ export default function HalamanOpname() {
       if (stage === 2) {
         const [existsP2, existsP1] = await Promise.all([
           fetchNoBukuExistsOnEndpoint(endpoint, normalized, token),
-          fetchNoBukuExistsOnEndpoint("master-opname", normalized, token),
+          fetchNoBukuExistsOnEndpoint("master-opname-2", normalized, token),
         ]);
         setNoBukuExists(existsP2);
         setStage1ExistsForP2(existsP1);

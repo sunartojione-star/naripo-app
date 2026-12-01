@@ -16,6 +16,7 @@ interface MasterHeader {
   ket?: string;
   Ket?: string;
   status?: string;
+  STATUS?: string;
   total?: number | string;
 }
 
@@ -298,6 +299,7 @@ export default function RekonsiliasiOpnamePage() {
     }
   }, [router]);
 
+  // Proses 1 = master-opname-2, Proses 2 = master-opname
   // Ambil daftar No Buku dari Proses 1 (khusus STATUS = 'BELUM GABUNG', ORDER BY no_buku ASC)
   const loadAvailableBooks = useCallback(async () => {
     if (!token) return;
@@ -310,10 +312,10 @@ export default function RekonsiliasiOpnamePage() {
 
       const [resP1, resP2] = await Promise.all([
         fetch(
-          `${API_BASE}/master-opname?status=BELUM%20GABUNG&sort=no_buku_asc&limit=100`,
+          `${API_BASE}/master-opname-2?status=BELUM%20GABUNG&sort=no_buku_asc&limit=100`,
           { headers }
         ),
-        fetch(`${API_BASE}/master-opname-2?limit=100`, { headers }),
+        fetch(`${API_BASE}/master-opname?limit=100`, { headers }),
       ]);
 
       const jsonP1 = resP1.ok ? await resP1.json() : { data: [] };
@@ -333,9 +335,17 @@ export default function RekonsiliasiOpnamePage() {
       );
 
       const options: BookOption[] = listP1
+        .filter((item) => {
+          const st = String(item.status ?? item.STATUS ?? "")
+            .trim()
+            .toUpperCase();
+          return st === "" || st === "BELUM GABUNG";
+        })
         .map((item) => {
           const noBuku = String(item.no_buku || "").trim();
-          const status = String(item.status || "BELUM GABUNG").trim();
+          const status = String(
+            item.status || item.STATUS || "BELUM GABUNG"
+          ).trim();
           const tgl = String(item.tgl_opname || item.tanggal || "");
           return {
             no_buku: noBuku,
@@ -365,7 +375,7 @@ export default function RekonsiliasiOpnamePage() {
     }
   }, [authChecked, token, accessDenied, loadAvailableBooks]);
 
-  // Bandingkan data Proses 1 vs Proses 2 untuk No Buku tertentu
+  // Bandingkan data Proses 1 (master-opname-2) vs Proses 2 (master-opname)
   const handleCompare = useCallback(
     async (targetBook?: string) => {
       const noBuku = String(targetBook ?? noBukuInput).trim();
@@ -393,9 +403,10 @@ export default function RekonsiliasiOpnamePage() {
         const encoded = encodeURIComponent(noBuku);
 
         // Cek dulu keberadaan data via ?no_buku= agar tidak memicu 404 di console
+        // Proses 1 = master-opname-2, Proses 2 = master-opname
         const [chkP1, chkP2] = await Promise.all([
-          fetch(`${API_BASE}/master-opname?no_buku=${encoded}`, { headers }),
           fetch(`${API_BASE}/master-opname-2?no_buku=${encoded}`, { headers }),
+          fetch(`${API_BASE}/master-opname?no_buku=${encoded}`, { headers }),
         ]);
 
         const jChkP1 = chkP1.ok ? await chkP1.json() : null;
@@ -408,10 +419,12 @@ export default function RekonsiliasiOpnamePage() {
 
         const [resP1, resP2] = await Promise.all([
           hasP1Data
-            ? fetch(`${API_BASE}/master-opname/${encoded}/details`, { headers })
+            ? fetch(`${API_BASE}/master-opname-2/${encoded}/details`, {
+                headers,
+              })
             : Promise.resolve(null),
           hasP2Data
-            ? fetch(`${API_BASE}/master-opname-2/${encoded}/details`, {
+            ? fetch(`${API_BASE}/master-opname/${encoded}/details`, {
                 headers,
               })
             : Promise.resolve(null),
@@ -899,9 +912,7 @@ export default function RekonsiliasiOpnamePage() {
                         d="M4 6h16M4 12h16M4 18h10"
                       />
                     </svg>
-                    <span>
-                      Daftar Buku ({availableBooks.length})
-                    </span>
+                    <span>Daftar Buku ({availableBooks.length})</span>
                     <svg
                       className={`w-3.5 h-3.5 transition-transform ${
                         bookPopupOpen ? "rotate-180" : ""
@@ -1087,6 +1098,7 @@ export default function RekonsiliasiOpnamePage() {
                   </span>
                   <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-teal-50 text-teal-700 border border-teal-200">
                     {headerP1?.status ||
+                      headerP1?.STATUS ||
                       (headerP1 ? "BELUM GABUNG" : "Belum Ada")}
                   </span>
                 </div>
@@ -1132,6 +1144,7 @@ export default function RekonsiliasiOpnamePage() {
                   </span>
                   <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
                     {headerP2?.status ||
+                      headerP2?.STATUS ||
                       (headerP2 ? "BELUM GABUNG" : "Belum Ada")}
                   </span>
                 </div>

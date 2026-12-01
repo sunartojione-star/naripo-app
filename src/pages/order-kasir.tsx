@@ -63,7 +63,10 @@ function getJenisOrderByRole(role: string): string {
 
 function extractKdTran(res: any): string | number | null {
   if (!res) return null;
-  if (typeof res === "number" || (typeof res === "string" && res.trim() !== "")) {
+  if (
+    typeof res === "number" ||
+    (typeof res === "string" && res.trim() !== "")
+  ) {
     return res;
   }
   if (Array.isArray(res) && res.length > 0) {
@@ -120,7 +123,9 @@ export default function OrderKasirPage() {
   } | null>(null);
 
   const [isScannerActive, setIsScannerActive] = useState(false);
+  const [scannerStarting, setScannerStarting] = useState(false);
   const html5QrCodeRef = useRef<any>(null);
+  const scanHandledRef = useRef<boolean>(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const resultRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const qtyInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -231,7 +236,7 @@ export default function OrderKasirPage() {
     hasLoadedDraft.current = true;
 
     return () => {
-      stopScanner();
+      void stopScanner();
     };
   }, [apiUrl, router]);
 
@@ -472,65 +477,198 @@ export default function OrderKasirPage() {
     }
   };
 
-  const startScanner = async () => {
-    searchInputRef.current?.blur();
-    setErrorMsg(null);
-    setIsScannerActive(true);
+  const loadHtml5QrcodeScript = (): Promise<any> => {
+    return new Promise((resolve, reject) => {
+      if (typeof window === "undefined") {
+        reject(new Error("Browser tidak tersedia."));
+        return;
+      }
+      if ((window as any).Html5Qrcode) {
+        resolve((window as any).Html5Qrcode);
+        return;
+      }
 
-    if (!(window as any).Html5Qrcode) {
+      const existingScript = document.getElementById(
+        "html5-qrcode-cdn-script"
+      ) as HTMLScriptElement | null;
+
+      if (existingScript) {
+        existingScript.addEventListener("load", () => {
+          resolve((window as any).Html5Qrcode);
+        });
+        existingScript.addEventListener("error", () => {
+          reject(new Error("Gagal memuat library scanner."));
+        });
+        return;
+      }
+
       const script = document.createElement("script");
+      script.id = "html5-qrcode-cdn-script";
       script.src = "https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js";
       script.async = true;
-      script.onload = () => initScanner();
+      script.onload = () => resolve((window as any).Html5Qrcode);
+      script.onerror = () =>
+        reject(new Error("Gagal memuat library scanner kamera."));
       document.body.appendChild(script);
-    } else {
-      setTimeout(() => initScanner(), 100);
-    }
+    });
   };
 
-  const initScanner = () => {
-    const Html5Qrcode = (window as any).Html5Qrcode;
-    if (!Html5Qrcode) return;
+  const stopScanner = async () => {
+    const instance = html5QrCodeRef.current;
+    html5QrCodeRef.current = null;
+
+    if (instance) {
+      try {
+        const state =
+          typeof instance.getState === "function" ? instance.getState() : 2;
+        // 2 = SCANNING, 3 = PAUSED
+        if (state === 2 || state === 3) {
+          await instance.stop();
+        }
+      } catch {}
+      try {
+        instance.clear();
+      } catch {}
+    }
+
+    setScannerStarting(false);
+    setIsScannerActive(false);
+  };
+
+  const startScanner = async () => {
+    if (scannerStarting) return;
+    searchInputRef.current?.blur();
+    setErrorMsg(null);
+
+    if (typeof window !== "undefined" && !window.isSecureContext) {
+      setErrorMsg(
+        "Kamera HP hanya bisa aktif melalui HTTPS (atau localhost)."
+      );
+      return;
+    }
+
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia
+    ) {
+      setErrorMsg("Browser HP ini tidak mendukung akses kamera.");
+      return;
+    }
+
+    scanHandledRef.current = false;
+    setIsScannerActive(true);
+    setScannerStarting(true);
 
     try {
-      const html5QrCode = new Html5Qrcode("kasir-po-scanner-box");
+      await stopScanner();
+      setIsScannerActive(true);
+      setScannerStarting(true);
+
+      const Html5Qrcode = await loadHtml5QrcodeScript();
+      if (!Html5Qrcode) {
+        throw new Error("Library kamera tidak siap.");
+      }
+
+      // Tunggu elemen #kasir-po-scanner-box benar-benar terpasang di DOM
+      let containerEl: HTMLElement | null = null;
+      for (let i = 0; i < 15; i++) {
+        containerEl = document.getElementById("kasir-po-scanner-box");
+        if (containerEl) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      if (!containerEl) {
+        throw new Error("Area kamera belum siap, silakan coba lagi.");
+      }
+
+      const Formats = (window as any).Html5QrcodeSupportedFormats;
+      const supportedFormats = Formats
+        ? [
+            Formats.EAN_13,
+            Formats.EAN_8,
+            Formats.UPC_A,
+            Formats.UPC_E,
+            Formats.CODE_128,
+            Formats.CODE_39,
+            Formats.ITF,
+            Formats.QR_CODE,
+          ].filter((f) => f !== undefined)
+        : undefined;
+
+      const html5QrCode = new Html5Qrcode("kasir-po-scanner-box", {
+        verbose: false,
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+        ...(supportedFormats ? { formatsToSupport: supportedFormats } : {}),
+      });
       html5QrCodeRef.current = html5QrCode;
 
-      html5QrCode
-        .start(
-          { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 260, height: 150 } },
-          (decodedText: string) => {
-            stopScanner();
-            searchBarang(decodedText, true);
-          },
-          () => {}
-        )
-        .catch(() => {
-          setIsScannerActive(false);
-          setErrorMsg("Gagal membuka kamera scanner.");
-        });
-    } catch {
-      setIsScannerActive(false);
-    }
-  };
+      const scanConfig = {
+        fps: 15,
+        qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
+          const width = Math.min(Math.floor(viewfinderWidth * 0.85), 320);
+          const height = Math.min(Math.floor(viewfinderHeight * 0.55), 180);
+          return {
+            width: Math.max(width, 160),
+            height: Math.max(height, 100),
+          };
+        },
+        disableFlip: false,
+      };
 
-  const stopScanner = () => {
-    if (html5QrCodeRef.current) {
+      const onScanSuccess = (decodedText: string) => {
+        if (scanHandledRef.current) return;
+        const cleanCode = String(decodedText || "").trim();
+        if (!cleanCode) return;
+
+        scanHandledRef.current = true;
+        void stopScanner().then(() => {
+          searchBarang(cleanCode, true);
+        });
+      };
+
       try {
-        html5QrCodeRef.current
-          .stop()
-          .then(() => {
-            html5QrCodeRef.current?.clear();
-            html5QrCodeRef.current = null;
-            setIsScannerActive(false);
-          })
-          .catch(() => setIsScannerActive(false));
+        await html5QrCode.start(
+          { facingMode: "environment" },
+          scanConfig,
+          onScanSuccess,
+          () => {}
+        );
       } catch {
-        setIsScannerActive(false);
+        // Fallback jika constraint facingMode ditolak oleh kamera HP tertentu
+        const cameras = await Html5Qrcode.getCameras();
+        if (!Array.isArray(cameras) || cameras.length === 0) {
+          throw new Error("Kamera tidak ditemukan pada perangkat ini.");
+        }
+        const backCam =
+          cameras.find((c: any) =>
+            /back|rear|environment|belakang/i.test(String(c.label || ""))
+          ) || cameras[cameras.length - 1];
+
+        await html5QrCode.start(
+          backCam.id,
+          scanConfig,
+          onScanSuccess,
+          () => {}
+        );
       }
-    } else {
-      setIsScannerActive(false);
+    } catch (err: any) {
+      await stopScanner();
+      const rawMsg = String(err?.message || err || "");
+      if (/NotAllowedError|Permission/i.test(rawMsg)) {
+        setErrorMsg(
+          "Izin kamera ditolak. Izinkan akses kamera di pengaturan browser HP Anda."
+        );
+      } else if (/NotFoundError|tidak ditemukan/i.test(rawMsg)) {
+        setErrorMsg("Kamera tidak ditemukan di perangkat ini.");
+      } else if (/NotReadableError|TrackStartError/i.test(rawMsg)) {
+        setErrorMsg(
+          "Kamera sedang dipakai aplikasi lain. Tutup aplikasi lain lalu coba lagi."
+        );
+      } else {
+        setErrorMsg(rawMsg || "Gagal membuka kamera scanner.");
+      }
+    } finally {
+      setScannerStarting(false);
     }
   };
 
@@ -663,7 +801,9 @@ export default function OrderKasirPage() {
 
       const createdKdTran = extractKdTran(resultHeader);
       if (!createdKdTran) {
-        throw new Error("Nomor transaksi (kd_tran) tidak ditemukan dari server.");
+        throw new Error(
+          "Nomor transaksi (kd_tran) tidak ditemukan dari server."
+        );
       }
 
       const bulkPayload = {
@@ -831,20 +971,56 @@ export default function OrderKasirPage() {
 
             <button
               type="button"
-              onClick={isScannerActive ? stopScanner : startScanner}
-              className="px-3.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold flex items-center gap-1.5 shadow-xs active:scale-95 transition shrink-0"
+              disabled={scannerStarting}
+              onClick={() => {
+                if (isScannerActive) {
+                  void stopScanner();
+                } else {
+                  void startScanner();
+                }
+              }}
+              className={`px-3.5 py-2.5 rounded-xl text-white font-bold flex items-center gap-1.5 shadow-xs active:scale-95 transition shrink-0 ${
+                isScannerActive
+                  ? "bg-red-500 hover:bg-red-600"
+                  : "bg-emerald-500 hover:bg-emerald-600"
+              } disabled:opacity-60`}
               title="Scan Barcode Kamera"
             >
-              <FiCamera className="w-4 h-4" />
+              {isScannerActive ? (
+                <FiX className="w-4 h-4" />
+              ) : (
+                <FiCamera className="w-4 h-4" />
+              )}
               <span className="hidden sm:inline">
-                {isScannerActive ? "Tutup" : "Scan"}
+                {scannerStarting
+                  ? "Membuka..."
+                  : isScannerActive
+                  ? "Tutup"
+                  : "Scan"}
               </span>
             </button>
           </form>
 
           {isScannerActive && (
-            <div className="relative rounded-xl overflow-hidden bg-black border border-emerald-500 p-1">
-              <div id="kasir-po-scanner-box" className="w-full h-44"></div>
+            <div className="rounded-xl overflow-hidden bg-slate-950 border-2 border-emerald-500 p-2 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-emerald-300 px-1">
+                <span className="font-semibold">
+                  {scannerStarting
+                    ? "Menyiapkan kamera belakang..."
+                    : "Arahkan barcode ke dalam kotak scan"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void stopScanner()}
+                  className="px-2 py-0.5 rounded-md bg-red-600 hover:bg-red-700 text-white font-bold text-[10px]"
+                >
+                  Tutup Kamera
+                </button>
+              </div>
+              <div
+                id="kasir-po-scanner-box"
+                className="w-full min-h-[220px] rounded-lg overflow-hidden bg-black"
+              />
             </div>
           )}
 
