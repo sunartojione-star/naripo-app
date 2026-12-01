@@ -23,6 +23,8 @@ import {
   FiMaximize,
   FiUserCheck,
   FiPackage,
+  FiAlertTriangle,
+  FiX,
 } from "react-icons/fi";
 
 export default function Home() {
@@ -35,6 +37,10 @@ export default function Home() {
   const [userRole, setUserRole] = useState<string>("");
   const [isAdminFlag, setIsAdminFlag] = useState<boolean>(false);
   const [selectedProduct, setSelectedProduct] = useState<Barang | null>(null);
+  const [noticeModal, setNoticeModal] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
 
   const router = useRouter();
   const rawApiUrl =
@@ -46,6 +52,9 @@ export default function Home() {
   const isAdmin =
     isAdminFlag ||
     ["admin", "pengurus", "super admin", "superadmin"].includes(normalizedRole);
+
+  const getToken = () =>
+    localStorage.getItem("token") || localStorage.getItem("auth_token");
 
   useEffect(() => {
     setIsMounted(true);
@@ -84,8 +93,7 @@ export default function Home() {
       setLoadingProducts(true);
       setErrorProducts("");
       setNeedsLogin(false);
-      const token =
-        localStorage.getItem("token") || localStorage.getItem("auth_token");
+      const token = getToken();
 
       if (!token) {
         setNeedsLogin(true);
@@ -107,6 +115,7 @@ export default function Home() {
 
         if (resProducts.status === 401) {
           localStorage.removeItem("token");
+          localStorage.removeItem("auth_token");
           localStorage.removeItem("user");
           setNeedsLogin(true);
           return;
@@ -159,10 +168,12 @@ export default function Home() {
   }, [isMounted, isKaryawan, apiUrl]);
 
   const handleToggleFavorite = async (product: Barang) => {
-    const token =
-      localStorage.getItem("token") || localStorage.getItem("auth_token");
+    const token = getToken();
     if (!token) {
-      alert("Silakan login terlebih dahulu untuk menambah ke favorit.");
+      setNoticeModal({
+        title: "Belum Login",
+        message: "Silakan login terlebih dahulu untuk menambah ke favorit.",
+      });
       return;
     }
 
@@ -203,35 +214,32 @@ export default function Home() {
     }
   };
 
-  const handleOrderKasir = () => {
-    if (!localStorage.getItem("token")) return alert("Silakan login terlebih dahulu.");
-    router.push("/order-kasir");
-  };
-
-  const handleInputBS = () => {
-    if (!localStorage.getItem("token")) return alert("Silakan login terlebih dahulu.");
-    router.push("/BS/halamanBS");
-  };
-
-  const handleCekPiutang = () => {
-    if (!localStorage.getItem("token")) return alert("Silakan login terlebih dahulu.");
-    router.push("/laporan/hutangku");
-  };
-
-  const handleCekOmset = () => {
-    if (!localStorage.getItem("token")) return alert("Silakan login terlebih dahulu.");
-    router.push("/laporan/omsetku");
-  };
-
-  const handleCekOrderanku = () => {
-    if (!localStorage.getItem("token")) return alert("Silakan login terlebih dahulu.");
-    router.push("/laporan/laporanpo");
+  const navigateWithAuth = (path: string) => {
+    if (!getToken()) {
+      setNoticeModal({
+        title: "Belum Login",
+        message: "Silakan login terlebih dahulu untuk membuka menu ini.",
+      });
+      return;
+    }
+    router.push(path);
   };
 
   const handleStokOpname = () => {
-    if (!localStorage.getItem("token")) return alert("Silakan login terlebih dahulu.");
+    if (!getToken()) {
+      setNoticeModal({
+        title: "Belum Login",
+        message: "Silakan login terlebih dahulu.",
+      });
+      return;
+    }
     if (!isAdmin) {
-      return alert("Akses ditolak. Menu Stok Opname hanya khusus untuk Admin & Pengurus.");
+      setNoticeModal({
+        title: "Akses Ditolak",
+        message:
+          "Menu Stok Opname hanya khusus untuk Admin & Pengurus.",
+      });
+      return;
     }
     router.push("/opname/halamanopname");
   };
@@ -245,7 +253,7 @@ export default function Home() {
           {/* 1. HERO BANNER PENUH */}
           <section className="w-full bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 text-white rounded-xl p-3 sm:p-6 mb-4 sm:mb-8 shadow-sm relative overflow-hidden">
             <div className="w-full flex flex-col items-center relative z-10">
-              {/* BARIS ATAS: BELANJA SEKARANG + ORDER KASIR (SEJAJAR RAPI) */}
+              {/* BARIS ATAS: BELANJA SEKARANG + ORDER KASIR */}
               <div className="w-full max-w-md mb-2 sm:mb-3 grid grid-cols-2 gap-1.5 sm:gap-3">
                 <Link
                   href="/products"
@@ -257,7 +265,7 @@ export default function Home() {
 
                 <button
                   type="button"
-                  onClick={handleOrderKasir}
+                  onClick={() => navigateWithAuth("/order-kasir")}
                   className="bg-cyan-400 hover:bg-cyan-300 text-slate-900 px-3 py-2 rounded-lg font-extrabold transition shadow-sm flex items-center justify-center gap-1.5 text-[11px] sm:text-xs active:scale-95"
                 >
                   <FiMaximize className="w-3.5 h-3.5 shrink-0" />
@@ -266,10 +274,10 @@ export default function Home() {
               </div>
 
               {/* MENU UMUM (SEMUA USER) */}
-              <div className="w-full grid grid-cols-2 sm:grid-cols-4 gap-1.5 sm:gap-3">
+              <div className="w-full grid grid-cols-2 sm:grid-cols-5 gap-1.5 sm:gap-3">
                 <button
                   type="button"
-                  onClick={handleInputBS}
+                  onClick={() => navigateWithAuth("/BS/halamanBS")}
                   className="bg-amber-500 hover:bg-amber-600 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
                 >
                   <FiBox className="w-3.5 h-3.5 shrink-0" />
@@ -278,7 +286,7 @@ export default function Home() {
 
                 <button
                   type="button"
-                  onClick={handleCekPiutang}
+                  onClick={() => navigateWithAuth("/laporan/hutangku")}
                   className="bg-pink-600 hover:bg-pink-700 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
                 >
                   <FiFileText className="w-3.5 h-3.5 shrink-0" />
@@ -287,7 +295,7 @@ export default function Home() {
 
                 <button
                   type="button"
-                  onClick={handleCekOmset}
+                  onClick={() => navigateWithAuth("/laporan/omsetku")}
                   className="bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
                 >
                   <FiDollarSign className="w-3.5 h-3.5 shrink-0" />
@@ -296,11 +304,20 @@ export default function Home() {
 
                 <button
                   type="button"
-                  onClick={handleCekOrderanku}
+                  onClick={() => navigateWithAuth("/laporan/laporanpo")}
                   className="bg-indigo-500 hover:bg-indigo-600 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
                 >
                   <FiShoppingBag className="w-3.5 h-3.5 shrink-0" />
                   <span>CEK ORDERANKU</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateWithAuth("/cek-faktur")}
+                  className="col-span-2 sm:col-span-1 bg-teal-600 hover:bg-teal-700 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
+                >
+                  <FiFileText className="w-3.5 h-3.5 shrink-0" />
+                  <span>CEK FAKTUR</span>
                 </button>
               </div>
 
@@ -461,6 +478,47 @@ export default function Home() {
         onClose={() => setSelectedProduct(null)}
         onSelectProduct={setSelectedProduct}
       />
+
+      {/* Modal Notifikasi In-App */}
+      {noticeModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white border border-slate-200 w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl">
+            <div className="p-4 bg-amber-500 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2 font-bold text-sm">
+                <FiAlertTriangle className="w-5 h-5 shrink-0" />
+                <span>{noticeModal.title}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNoticeModal(null)}
+                className="text-white/80 hover:text-white p-1"
+              >
+                <FiX className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 text-xs sm:text-sm text-slate-700">
+              {noticeModal.message}
+            </div>
+            <div className="p-3 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+              {noticeModal.title === "Belum Login" && (
+                <Link
+                  href="/login"
+                  className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-1.5 rounded-lg text-xs font-bold"
+                >
+                  Login
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={() => setNoticeModal(null)}
+                className="bg-slate-200 hover:bg-slate-300 text-slate-800 px-4 py-1.5 rounded-lg text-xs font-bold"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </Layout>
   );
 }

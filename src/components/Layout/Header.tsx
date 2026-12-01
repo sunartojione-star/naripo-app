@@ -169,7 +169,6 @@ export default function Header() {
     }
   }, [pathname, router]);
 
-  // Tutup popup akun & menu atas jika klik di luar
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       const target = event.target as Node;
@@ -187,7 +186,6 @@ export default function Header() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Sanitasi URL Avatar agar aman lewat proxy HTTPS
   const getSafeAvatarUrl = (img: string | null | undefined) => {
     if (!img) return null;
     if (img.includes("/uploads/")) {
@@ -273,11 +271,18 @@ export default function Header() {
           active: pathname.startsWith("/laporan/omsetku"),
         },
         {
-          label: "Cek Piutang",
+          label: "Piutang",
           fullLabel: "Cek Piutang",
           href: "/laporan/hutangku",
           icon: FiDollarSign,
           active: pathname.startsWith("/laporan/hutangku"),
+        },
+        {
+          label: "Faktur",
+          fullLabel: "Cek Faktur",
+          href: "/cek-faktur",
+          icon: FiFileText,
+          active: pathname.startsWith("/cek-faktur"),
         },
         {
           label: "Order",
@@ -333,6 +338,22 @@ export default function Header() {
           </div>
           <FiChevronRight className="w-3.5 h-3.5 text-slate-400" />
         </Link>
+
+        {!isKaryawan && (
+          <Link
+            href="/cek-faktur"
+            onClick={() => setIsProfileOpen(false)}
+            className="flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-teal-50 hover:text-teal-700 transition-colors"
+          >
+            <div className="flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-lg bg-teal-50 text-teal-600 flex items-center justify-center">
+                <FiFileText className="w-3.5 h-3.5" />
+              </span>
+              <span>Cek Faktur Saya</span>
+            </div>
+            <FiChevronRight className="w-3.5 h-3.5 text-slate-400" />
+          </Link>
+        )}
 
         {/* Menu tambahan khusus Admin & Pengurus */}
         {isAdmin && (
@@ -647,16 +668,18 @@ export default function Header() {
                   setIsProfileOpen(false);
                   setIsMenuOpen(false);
                 }}
-                className={`flex-1 flex flex-col items-center justify-center py-1 gap-0.5 transition-colors ${
+                className={`flex-1 min-w-0 flex flex-col items-center justify-center py-1 gap-0.5 transition-colors ${
                   item.active
                     ? "text-blue-600 font-bold"
                     : "text-gray-500 hover:text-blue-600 font-medium"
                 }`}
               >
                 <Icon
-                  className={`w-5 h-5 ${item.active ? "stroke-[2.5]" : ""}`}
+                  className={`w-4 h-4 sm:w-5 sm:h-5 ${
+                    item.active ? "stroke-[2.5]" : ""
+                  }`}
                 />
-                <span className="text-[10px] leading-none truncate">
+                <span className="text-[9px] sm:text-[10px] leading-none truncate max-w-full px-0.5">
                   {item.label}
                 </span>
               </Link>
@@ -665,7 +688,7 @@ export default function Header() {
 
           {/* TAB USER / AKUN + POPUP MENU BERWARNA */}
           <div
-            className="relative flex-1 flex justify-center"
+            className="relative flex-1 min-w-0 flex justify-center"
             ref={mobileProfileRef}
           >
             <button
@@ -684,7 +707,7 @@ export default function Header() {
                 <img
                   src={avatarSrc}
                   alt={userName}
-                  className={`w-5 h-5 rounded-full object-cover ${
+                  className={`w-4 h-4 sm:w-5 sm:h-5 rounded-full object-cover ${
                     isAccountActive
                       ? "ring-2 ring-blue-600"
                       : "ring-1 ring-gray-300"
@@ -695,10 +718,14 @@ export default function Header() {
                 />
               ) : (
                 <FiUser
-                  className={`w-5 h-5 ${isAccountActive ? "stroke-[2.5]" : ""}`}
+                  className={`w-4 h-4 sm:w-5 sm:h-5 ${
+                    isAccountActive ? "stroke-[2.5]" : ""
+                  }`}
                 />
               )}
-              <span className="text-[10px] leading-none truncate">Akun</span>
+              <span className="text-[9px] sm:text-[10px] leading-none truncate">
+                Akun
+              </span>
             </button>
 
             {isProfileOpen && (
