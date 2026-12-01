@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/router";
+import Link from "next/link";
 import Layout from "@/components/Layout";
 import {
   FiPlus,
@@ -16,6 +17,9 @@ import {
   FiCamera,
   FiAlertTriangle,
   FiDownload,
+  FiInfo,
+  FiLayers,
+  FiRefreshCw,
 } from "react-icons/fi";
 
 interface Barang {
@@ -47,7 +51,40 @@ interface SaveFeedbackModal {
   message: string;
 }
 
+interface P1BookOption {
+  no_buku: string;
+  tgl: string;
+  alreadyInP2: boolean;
+}
+
+type OpnameStage = 1 | 2;
+
 const QUICK_PAGE_STEP = 5;
+
+const getTodayLocalDate = (): string => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const formatShortDate = (raw: string): string => {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const datePart = s.split("T")[0];
+  const parts = datePart.split("-");
+  if (parts.length === 3) {
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+  return datePart;
+};
+
+const getDraftStorageKey = (stage: OpnameStage) =>
+  stage === 1 ? "opname_draft_data_p1" : "opname_draft_data_p2";
+
+const getStageEndpoint = (stage: OpnameStage) =>
+  stage === 1 ? "master-opname" : "master-opname-2";
 
 const getBarangHppTerakhir = (barang: Barang): number => {
   const raw =
@@ -64,16 +101,24 @@ const getBarangHppTerakhir = (barang: Barang): number => {
 export default function HalamanOpname() {
   const router = useRouter();
   const [authChecked, setAuthChecked] = useState<boolean>(false);
+  const [canAccessRekonsiliasi, setCanAccessRekonsiliasi] =
+    useState<boolean>(false);
   const [isMounted, setIsMounted] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
+
+  // Tahap Opname: Proses 1 (/master-opname) atau Proses 2 (/master-opname-2)
+  const [opnameStage, setOpnameStage] = useState<OpnameStage>(1);
 
   // Header State
   const [noBuku, setNoBuku] = useState<string>("");
   const [noBukuExists, setNoBukuExists] = useState<boolean>(false);
-  const [checkingNoBuku, setCheckingNoBuku] = useState<boolean>(false);
-  const [tanggal, setTanggal] = useState<string>(
-    new Date().toISOString().split("T")[0]
+  const [stage1ExistsForP2, setStage1ExistsForP2] = useState<boolean | null>(
+    null
   );
+  const [checkingNoBuku, setCheckingNoBuku] = useState<boolean>(false);
+  const [p1BookOptions, setP1BookOptions] = useState<P1BookOption[]>([]);
+  const [loadingP1Books, setLoadingP1Books] = useState<boolean>(false);
+  const [tanggal, setTanggal] = useState<string>(() => getTodayLocalDate());
   const [penulis, setPenulis] = useState<string>("");
   const [penghitung, setPenghitung] = useState<string>("");
   const [pengawas, setPengawas] = useState<string>("");
@@ -146,7 +191,47 @@ export default function HalamanOpname() {
     }
   };
 
-  // Cek hak akses: hanya admin, pengurus, dan karyawan
+  const applyDraftFromStorage = (stage: OpnameStage) => {
+    const today = getTodayLocalDate();
+    const savedData = localStorage.getItem(getDraftStorageKey(stage));
+    if (!savedData) {
+      setNoBuku("");
+      setTanggal(today);
+      setPenulis("");
+      setPenghitung("");
+      setPengawas("");
+      setCatatan("-");
+      setItems([]);
+      return;
+    }
+
+    try {
+      const parsed = JSON.parse(savedData);
+      setNoBuku(parsed.noBuku || "");
+      // Selalu sesuaikan tanggal ke hari ini agar tidak tertinggal tanggal draft lama
+      setTanggal(today);
+      setPenulis(parsed.penulis || "");
+      setPenghitung(parsed.penghitung || "");
+      setPengawas(parsed.pengawas || "");
+      setCatatan(parsed.catatan || "-");
+      if (parsed.items && Array.isArray(parsed.items)) {
+        const filledOnly = parsed.items
+          .filter((it: DetailItem) => it.kd_br && it.kd_br.trim() !== "")
+          .map((it: DetailItem, idx: number) => ({
+            ...it,
+            no_urut: idx + 1,
+          }));
+        setItems(filledOnly);
+      } else {
+        setItems([]);
+      }
+    } catch (e) {
+      console.error("Gagal parsing localStorage draft:", e);
+      setTanggal(today);
+    }
+  };
+
+  // Cek hak akses: input opname untuk admin, pengurus, dan karyawan; CEK ANALISA hanya admin & pengurus
   useEffect(() => {
     const token =
       localStorage.getItem("token") || localStorage.getItem("auth_token");
@@ -178,6 +263,17 @@ export default function HalamanOpname() {
           router.replace("/");
           return;
         }
+
+        const isAdminOrPengurus =
+          role === "admin" ||
+          role === "pengurus" ||
+          role === "super admin" ||
+          role === "superadmin" ||
+          Number(u.level_user) === 1 ||
+          u.is_admin === true ||
+          u.is_admin === 1;
+
+        setCanAccessRekonsiliasi(isAdminOrPengurus);
       }
     } catch (e) {
       console.error("Gagal membaca data user:", e);
@@ -246,35 +342,19 @@ export default function HalamanOpname() {
     };
   }, []);
 
-  // Load data dari localStorage saat pertama kali dimuat
+  // Load draft awal (termasuk migrasi dari key lama opname_draft_data -> p1)
   useEffect(() => {
-    setIsMounted(true);
-    const savedData = localStorage.getItem("opname_draft_data");
-    if (savedData) {
-      try {
-        const parsed = JSON.parse(savedData);
-        setNoBuku(parsed.noBuku || "");
-        setTanggal(parsed.tanggal || new Date().toISOString().split("T")[0]);
-        setPenulis(parsed.penulis || "");
-        setPenghitung(parsed.penghitung || "");
-        setPengawas(parsed.pengawas || "");
-        setCatatan(parsed.catatan || "-");
-        if (parsed.items && Array.isArray(parsed.items)) {
-          const filledOnly = parsed.items
-            .filter((it: DetailItem) => it.kd_br && it.kd_br.trim() !== "")
-            .map((it: DetailItem, idx: number) => ({
-              ...it,
-              no_urut: idx + 1,
-            }));
-          setItems(filledOnly);
-        }
-      } catch (e) {
-        console.error("Gagal parsing localStorage draft:", e);
-      }
+    const legacyDraft = localStorage.getItem("opname_draft_data");
+    if (legacyDraft && !localStorage.getItem(getDraftStorageKey(1))) {
+      localStorage.setItem(getDraftStorageKey(1), legacyDraft);
+      localStorage.removeItem("opname_draft_data");
     }
+
+    applyDraftFromStorage(1);
+    setIsMounted(true);
   }, []);
 
-  // Simpan otomatis ke localStorage setiap ada perubahan
+  // Simpan otomatis ke localStorage sesuai tahap aktif setiap ada perubahan
   useEffect(() => {
     if (!isMounted) return;
     const draftData = {
@@ -286,7 +366,10 @@ export default function HalamanOpname() {
       catatan,
       items,
     };
-    localStorage.setItem("opname_draft_data", JSON.stringify(draftData));
+    localStorage.setItem(
+      getDraftStorageKey(opnameStage),
+      JSON.stringify(draftData)
+    );
   }, [
     noBuku,
     tanggal,
@@ -295,14 +378,156 @@ export default function HalamanOpname() {
     pengawas,
     catatan,
     items,
+    opnameStage,
     isMounted,
   ]);
 
-  // Cek duplikat No Buku ke backend secara otomatis saat diketik
-  const checkDuplicateNoBuku = async (rawVal: string): Promise<boolean> => {
+  const loadP1BookOptions = async () => {
+    const token =
+      localStorage.getItem("token") || localStorage.getItem("auth_token");
+    if (!token) return;
+
+    setLoadingP1Books(true);
+    try {
+      const headers = {
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+      };
+
+      const [resP1, resP2] = await Promise.all([
+        fetch(
+          `${apiUrl}/master-opname?status=${encodeURIComponent(
+            "BELUM GABUNG"
+          )}&sort=no_buku_asc&limit=100`,
+          { headers }
+        ),
+        fetch(`${apiUrl}/master-opname-2?limit=100`, { headers }),
+      ]);
+
+      const [jsonP1, jsonP2] = await Promise.all([
+        resP1.ok ? resP1.json().catch(() => null) : null,
+        resP2.ok ? resP2.json().catch(() => null) : null,
+      ]);
+
+      const listP1 = Array.isArray(jsonP1?.data)
+        ? jsonP1.data
+        : Array.isArray(jsonP1)
+        ? jsonP1
+        : [];
+      const listP2 = Array.isArray(jsonP2?.data)
+        ? jsonP2.data
+        : Array.isArray(jsonP2)
+        ? jsonP2
+        : [];
+
+      const p2Set = new Set(
+        listP2.map((r: any) => String(r?.no_buku || "").trim().toUpperCase())
+      );
+
+      const options: P1BookOption[] = listP1
+        .filter((r: any) => {
+          const st = String(r?.status ?? r?.STATUS ?? "")
+            .trim()
+            .toUpperCase();
+          return st === "" || st === "BELUM GABUNG";
+        })
+        .map((r: any) => {
+          const nb = String(r?.no_buku || "").trim().toUpperCase();
+          return {
+            no_buku: nb,
+            tgl: formatShortDate(String(r?.tgl_opname || r?.tanggal || "")),
+            alreadyInP2: p2Set.has(nb),
+          };
+        })
+        .filter((o: P1BookOption) => o.no_buku !== "")
+        .sort((a: P1BookOption, b: P1BookOption) =>
+          a.no_buku.localeCompare(b.no_buku)
+        );
+
+      setP1BookOptions(options);
+    } catch (err) {
+      console.error("Gagal memuat daftar No Buku Proses 1:", err);
+    } finally {
+      setLoadingP1Books(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isMounted && authChecked && opnameStage === 2) {
+      loadP1BookOptions();
+    }
+  }, [isMounted, authChecked, opnameStage]);
+
+  const handleStageChange = (nextStage: OpnameStage) => {
+    if (nextStage === opnameStage || loading) return;
+
+    const currentDraft = {
+      noBuku,
+      tanggal,
+      penulis,
+      penghitung,
+      pengawas,
+      catatan,
+      items,
+    };
+    localStorage.setItem(
+      getDraftStorageKey(opnameStage),
+      JSON.stringify(currentDraft)
+    );
+
+    setNoBukuExists(false);
+    setStage1ExistsForP2(null);
+    setQuickKeyword("");
+    setQuickResults([]);
+    setShowQuickDropdown(false);
+
+    applyDraftFromStorage(nextStage);
+    setOpnameStage(nextStage);
+  };
+
+  const fetchNoBukuExistsOnEndpoint = async (
+    endpoint: string,
+    normalized: string,
+    token: string
+  ): Promise<boolean> => {
+    const res = await fetch(
+      `${apiUrl}/${endpoint}?no_buku=${encodeURIComponent(normalized)}`,
+      {
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+
+    if (!res.ok) return false;
+
+    const json = await res.json().catch(() => null);
+    const list = json?.data ?? json;
+
+    if (typeof json?.exists === "boolean") {
+      return json.exists;
+    }
+    if (Array.isArray(list)) {
+      return list.some(
+        (row: any) =>
+          String(row?.no_buku || "")
+            .trim()
+            .toUpperCase() === normalized
+      );
+    }
+    return false;
+  };
+
+  // Cek duplikat No Buku ke backend sesuai tahap aktif
+  const checkDuplicateNoBuku = async (
+    rawVal: string,
+    stage: OpnameStage = opnameStage
+  ): Promise<boolean> => {
     const normalized = rawVal.trim().toUpperCase();
     if (!normalized) {
       setNoBukuExists(false);
+      setStage1ExistsForP2(null);
       return false;
     }
 
@@ -312,38 +537,26 @@ export default function HalamanOpname() {
 
     setCheckingNoBuku(true);
     try {
-      const res = await fetch(
-        `${apiUrl}/master-opname?no_buku=${encodeURIComponent(normalized)}`,
-        {
-          headers: {
-            Accept: "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-        }
+      const endpoint = getStageEndpoint(stage);
+
+      if (stage === 2) {
+        const [existsP2, existsP1] = await Promise.all([
+          fetchNoBukuExistsOnEndpoint(endpoint, normalized, token),
+          fetchNoBukuExistsOnEndpoint("master-opname", normalized, token),
+        ]);
+        setNoBukuExists(existsP2);
+        setStage1ExistsForP2(existsP1);
+        return existsP2;
+      }
+
+      const existsP1 = await fetchNoBukuExistsOnEndpoint(
+        endpoint,
+        normalized,
+        token
       );
-
-      if (!res.ok) {
-        setNoBukuExists(false);
-        return false;
-      }
-
-      const json = await res.json().catch(() => null);
-      const list = json?.data ?? json;
-
-      let exists = false;
-      if (typeof json?.exists === "boolean") {
-        exists = json.exists;
-      } else if (Array.isArray(list)) {
-        exists = list.some(
-          (row: any) =>
-            String(row?.no_buku || "")
-              .trim()
-              .toUpperCase() === normalized
-        );
-      }
-
-      setNoBukuExists(exists);
-      return exists;
+      setNoBukuExists(existsP1);
+      setStage1ExistsForP2(null);
+      return existsP1;
     } catch {
       return false;
     } finally {
@@ -356,15 +569,16 @@ export default function HalamanOpname() {
     const normalized = noBuku.trim();
     if (!normalized) {
       setNoBukuExists(false);
+      setStage1ExistsForP2(null);
       return;
     }
 
     const timer = setTimeout(() => {
-      checkDuplicateNoBuku(normalized);
+      checkDuplicateNoBuku(normalized, opnameStage);
     }, 450);
 
     return () => clearTimeout(timer);
-  }, [noBuku, isMounted]);
+  }, [noBuku, opnameStage, isMounted]);
 
   const playBeep = () => {
     try {
@@ -796,7 +1010,7 @@ export default function HalamanOpname() {
       /\s+/g,
       "_"
     );
-    document.title = `Opname_${safeNoBuku}_${tanggal}`;
+    document.title = `Opname_P${opnameStage}_${safeNoBuku}_${tanggal}`;
     window.print();
     setTimeout(() => {
       document.title = prevTitle;
@@ -832,7 +1046,7 @@ export default function HalamanOpname() {
       setSaveFeedbackModal({
         type: "error",
         title: "Nomor Buku Duplikat",
-        message: `Nomor Buku "${cleanNoBuku}" sudah ada di database! Tidak bisa input nomor buku yang sama.`,
+        message: `Nomor Buku "${cleanNoBuku}" sudah ada di Proses ${opnameStage}! Tidak bisa input nomor buku yang sama pada tahap yang sama.`,
       });
       return;
     }
@@ -874,12 +1088,13 @@ export default function HalamanOpname() {
     setShowSaveConfirmModal(false);
     setLoading(true);
     try {
-      const isDup = noBukuExists || (await checkDuplicateNoBuku(cleanNoBuku));
+      const isDup =
+        noBukuExists || (await checkDuplicateNoBuku(cleanNoBuku, opnameStage));
       if (isDup) {
         setSaveFeedbackModal({
           type: "error",
           title: "Nomor Buku Duplikat",
-          message: `Nomor Buku "${cleanNoBuku}" sudah ada di database! Tidak bisa input nomor buku yang sama.`,
+          message: `Nomor Buku "${cleanNoBuku}" sudah ada di Proses ${opnameStage}! Tidak bisa input nomor buku yang sama pada tahap yang sama.`,
         });
         return;
       }
@@ -904,7 +1119,8 @@ export default function HalamanOpname() {
         })),
       };
 
-      const res = await fetch(`${apiUrl}/master-opname`, {
+      const endpoint = getStageEndpoint(opnameStage);
+      const res = await fetch(`${apiUrl}/${endpoint}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -919,15 +1135,20 @@ export default function HalamanOpname() {
       if (res.ok && result?.success) {
         const savedItemCount = items.length;
         const savedTotalQty = totalQty;
-        localStorage.removeItem("opname_draft_data");
+        localStorage.removeItem(getDraftStorageKey(opnameStage));
         setItems([]);
         setNoBuku("");
+        setTanggal(getTodayLocalDate());
         setNoBukuExists(false);
+        setStage1ExistsForP2(null);
         setCatatan("-");
+        if (opnameStage === 2) {
+          loadP1BookOptions();
+        }
         setSaveFeedbackModal({
           type: "success",
-          title: "Stok Opname Tersimpan",
-          message: `Data opname No. Buku "${cleanNoBuku}" (${savedItemCount} item, ${formatAngka(
+          title: `Stok Opname Proses ${opnameStage} Tersimpan`,
+          message: `Data opname Proses ${opnameStage} No. Buku "${cleanNoBuku}" (${savedItemCount} item, ${formatAngka(
             savedTotalQty
           )} qty) berhasil disimpan ke server.`,
         });
@@ -980,6 +1201,12 @@ export default function HalamanOpname() {
   const currentSelectedItem =
     selectedItemIndex !== null ? items[selectedItemIndex] : null;
 
+  const rekonsiliasiHref = noBuku.trim()
+    ? `/opname/rekonsiliasi?no_buku=${encodeURIComponent(
+        noBuku.trim().toUpperCase()
+      )}`
+    : "/opname/rekonsiliasi";
+
   return (
     <Layout>
       <style jsx global>{`
@@ -1003,26 +1230,74 @@ export default function HalamanOpname() {
 
       {/* TAMPILAN LAYAR NORMAL (TEMA TERANG) */}
       <div className="no-print max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-6 pb-20 lg:pb-8 bg-slate-50 text-slate-800 rounded-2xl shadow-sm border border-slate-200">
-        {/* Header Title */}
+        {/* Header Title & Pemilih Proses 1 / Proses 2 + Link CEK ANALISA (Admin/Pengurus) */}
         <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 mb-2.5 sm:mb-4 shadow-xs">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5">
-              <div className="p-2 sm:p-2.5 bg-gradient-to-tr from-teal-700 to-emerald-500 rounded-lg text-white shadow-sm shrink-0">
+              <div
+                className={`p-2 sm:p-2.5 rounded-lg text-white shadow-sm shrink-0 ${
+                  opnameStage === 1
+                    ? "bg-gradient-to-tr from-teal-700 to-emerald-500"
+                    : "bg-gradient-to-tr from-indigo-700 to-blue-500"
+                }`}
+              >
                 <FiClipboard className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
               <div>
                 <h1 className="text-base sm:text-xl font-bold tracking-wide text-slate-900 leading-tight">
                   Proses Stok Opname Master
                 </h1>
-                <p className="text-[11px] sm:text-xs text-teal-700 font-semibold tracking-wider">
-                  -BARANG-
+                <p
+                  className={`text-[11px] sm:text-xs font-semibold tracking-wider ${
+                    opnameStage === 1 ? "text-teal-700" : "text-indigo-700"
+                  }`}
+                >
+                  -BARANG • PROSES {opnameStage}-
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => handleStageChange(1)}
+                  disabled={loading}
+                  className={`px-3 py-1 rounded-md text-[11px] sm:text-xs font-bold transition ${
+                    opnameStage === 1
+                      ? "bg-teal-600 text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Proses 1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStageChange(2)}
+                  disabled={loading}
+                  className={`px-3 py-1 rounded-md text-[11px] sm:text-xs font-bold transition ${
+                    opnameStage === 2
+                      ? "bg-indigo-600 text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Proses 2
+                </button>
+              </div>
+
+              {canAccessRekonsiliasi && (
+                <Link
+                  href={rekonsiliasiHref}
+                  className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-3 py-1.5 rounded-lg transition"
+                >
+                  <FiLayers className="w-3.5 h-3.5" />
+                  CEK ANALISA
+                </Link>
+              )}
+
               <span className="inline-flex items-center gap-1.5 text-[10px] sm:text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full font-semibold">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                Draft Tersimpan Otomatis
+                Draft P{opnameStage} Tersimpan Otomatis
               </span>
             </div>
           </div>
@@ -1045,7 +1320,7 @@ export default function HalamanOpname() {
                     autoCapitalize="characters"
                     value={noBuku}
                     onChange={(e) => setNoBuku(e.target.value)}
-                    onBlur={() => checkDuplicateNoBuku(noBuku)}
+                    onBlur={() => checkDuplicateNoBuku(noBuku, opnameStage)}
                     disabled={loading}
                     placeholder="BK 01..."
                     className={`flex-1 uppercase bg-slate-50 border rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none text-slate-900 font-semibold ${
@@ -1055,17 +1330,90 @@ export default function HalamanOpname() {
                     }`}
                   />
                 </div>
+
+                {opnameStage === 2 && (
+                  <div className="flex items-center gap-1.5 mt-1.5 ml-22 sm:ml-32">
+                    <select
+                      value={
+                        p1BookOptions.some(
+                          (o) => o.no_buku === noBuku.trim().toUpperCase()
+                        )
+                          ? noBuku.trim().toUpperCase()
+                          : ""
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNoBuku(val);
+                        if (val) {
+                          checkDuplicateNoBuku(val, 2);
+                        }
+                      }}
+                      disabled={loading || loadingP1Books}
+                      className="flex-1 bg-indigo-50/70 border border-indigo-200 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold text-indigo-900 focus:outline-none focus:border-indigo-500"
+                    >
+                      <option value="">
+                        {loadingP1Books
+                          ? "Memuat daftar No Buku Proses 1..."
+                          : p1BookOptions.length === 0
+                          ? "-- Belum ada No Buku Belum Gabung di Proses 1 --"
+                          : "-- Pilih No Buku Proses 1 (Belum Gabung) --"}
+                      </option>
+                      {p1BookOptions.map((opt) => (
+                        <option
+                          key={opt.no_buku}
+                          value={opt.no_buku}
+                          disabled={opt.alreadyInP2}
+                        >
+                          {opt.no_buku}
+                          {opt.tgl ? ` (${opt.tgl})` : ""}
+                          {opt.alreadyInP2 ? " — ✓ Sudah di Proses 2" : ""}
+                        </option>
+                      ))}
+                    </select>
+
+                    <button
+                      type="button"
+                      onClick={loadP1BookOptions}
+                      disabled={loadingP1Books}
+                      title="Refresh daftar No Buku Proses 1"
+                      className="p-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition shrink-0"
+                    >
+                      <FiRefreshCw
+                        className={`w-3.5 h-3.5 ${
+                          loadingP1Books ? "animate-spin" : ""
+                        }`}
+                      />
+                    </button>
+                  </div>
+                )}
+
                 {checkingNoBuku && (
                   <p className="text-[10px] text-slate-500 mt-0.5 ml-24 sm:ml-32">
-                    Mengecek nomor buku...
+                    Mengecek nomor buku di Proses {opnameStage}...
                   </p>
                 )}
                 {noBukuExists && (
                   <p className="text-[10px] text-red-600 font-semibold mt-0.5 flex items-center gap-1 ml-24 sm:ml-32">
                     <FiAlertTriangle className="w-3 h-3 shrink-0" />
-                    Nomor buku &quot;{noBuku.trim().toUpperCase()}&quot; sudah terdaftar!
+                    Nomor buku &quot;{noBuku.trim().toUpperCase()}&quot; sudah terdaftar di Proses {opnameStage}!
                   </p>
                 )}
+                {!noBukuExists &&
+                  !checkingNoBuku &&
+                  opnameStage === 2 &&
+                  noBuku.trim() !== "" &&
+                  stage1ExistsForP2 !== null && (
+                    <p
+                      className={`text-[10px] font-semibold mt-0.5 flex items-center gap-1 ml-24 sm:ml-32 ${
+                        stage1ExistsForP2 ? "text-emerald-700" : "text-amber-600"
+                      }`}
+                    >
+                      <FiInfo className="w-3 h-3 shrink-0" />
+                      {stage1ExistsForP2
+                        ? `No. Buku "${noBuku.trim().toUpperCase()}" sudah ada di Proses 1 — siap diinput untuk Proses 2.`
+                        : `Info: No. Buku "${noBuku.trim().toUpperCase()}" belum tercatat di Proses 1.`}
+                    </p>
+                  )}
               </div>
 
               <div className="flex items-center gap-2 sm:gap-4">
@@ -1235,7 +1583,9 @@ export default function HalamanOpname() {
 
         {/* Info Jumlah Barang Dihitung */}
         <div className="flex items-center justify-between text-[11px] sm:text-xs text-slate-600 px-1 mb-2">
-          <span className="font-semibold">Daftar Barang Dihitung</span>
+          <span className="font-semibold">
+            Daftar Barang Dihitung (Proses {opnameStage})
+          </span>
           <span className="font-bold text-teal-700">
             {items.length} Item ({formatAngka(totalQty)} Qty)
           </span>
@@ -1512,10 +1862,14 @@ export default function HalamanOpname() {
             type="button"
             onClick={handleRequestSimpan}
             disabled={loading || noBukuExists}
-            className="w-full sm:w-auto bg-teal-600 hover:bg-teal-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white px-6 py-2.5 rounded-lg font-bold flex items-center justify-center gap-2 shadow-xs transition text-sm sm:text-base"
+            className={`w-full sm:w-auto disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white px-6 py-2.5 rounded-lg font-bold flex items-center justify-center gap-2 shadow-xs transition text-sm sm:text-base ${
+              opnameStage === 1
+                ? "bg-teal-600 hover:bg-teal-700"
+                : "bg-indigo-600 hover:bg-indigo-700"
+            }`}
           >
             <FiSave className="w-4 h-4 sm:w-5 sm:h-5" />
-            {loading ? "Menyimpan..." : "Simpan Opname"}
+            {loading ? "Menyimpan..." : `Simpan Opname (Proses ${opnameStage})`}
           </button>
 
           <button
@@ -1533,17 +1887,21 @@ export default function HalamanOpname() {
         {showSaveConfirmModal && (
           <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[70] p-4">
             <div className="bg-white border border-slate-200 w-full max-w-md rounded-2xl overflow-hidden shadow-2xl flex flex-col animate-in fade-in zoom-in-95 duration-150">
-              <div className="p-4 bg-teal-700 text-white flex items-center justify-between">
+              <div
+                className={`p-4 text-white flex items-center justify-between ${
+                  opnameStage === 1 ? "bg-teal-700" : "bg-indigo-700"
+                }`}
+              >
                 <div className="flex items-center gap-2">
                   <FiSave className="w-5 h-5 text-emerald-300" />
                   <h3 className="font-bold text-sm sm:text-base">
-                    Konfirmasi Simpan Opname
+                    Konfirmasi Simpan Opname (Proses {opnameStage})
                   </h3>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowSaveConfirmModal(false)}
-                  className="text-teal-100 hover:text-white p-1 rounded-lg"
+                  className="text-white/80 hover:text-white p-1 rounded-lg"
                 >
                   <FiX className="w-5 h-5" />
                 </button>
@@ -1551,10 +1909,21 @@ export default function HalamanOpname() {
 
               <div className="p-4 space-y-3 text-xs sm:text-sm text-slate-700">
                 <p className="font-medium text-slate-800">
-                  Apakah Anda yakin ingin menyimpan data stok opname berikut?
+                  Apakah Anda yakin ingin menyimpan data stok opname{" "}
+                  <span className="font-bold">Proses {opnameStage}</span> berikut?
                 </p>
 
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Tahap Opname</span>
+                    <span
+                      className={`font-bold ${
+                        opnameStage === 1 ? "text-teal-700" : "text-indigo-700"
+                      }`}
+                    >
+                      Proses {opnameStage}
+                    </span>
+                  </div>
                   <div className="flex justify-between gap-2">
                     <span className="text-slate-500">No Buku</span>
                     <span className="font-bold text-slate-900 font-mono">
@@ -1596,7 +1965,11 @@ export default function HalamanOpname() {
                   type="button"
                   onClick={executeSimpan}
                   disabled={loading}
-                  className="flex-1 bg-teal-600 hover:bg-teal-700 disabled:bg-slate-300 text-white py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 text-xs sm:text-sm shadow-xs transition active:scale-95"
+                  className={`flex-1 disabled:bg-slate-300 text-white py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 text-xs sm:text-sm shadow-xs transition active:scale-95 ${
+                    opnameStage === 1
+                      ? "bg-teal-600 hover:bg-teal-700"
+                      : "bg-indigo-600 hover:bg-indigo-700"
+                  }`}
                 >
                   <FiCheckCircle className="w-4 h-4" />
                   OK, Lanjutkan
@@ -1830,7 +2203,7 @@ export default function HalamanOpname() {
               KOPERASI NIAGA ABADI RIDHOTULLAH
             </h1>
             <p className="text-xs font-semibold">
-              LAPORAN STOK OPNAME MASTER BARANG
+              LAPORAN STOK OPNAME MASTER BARANG (PROSES {opnameStage})
             </p>
           </div>
           <div className="text-right text-[11px]">
