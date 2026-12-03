@@ -137,6 +137,7 @@ export default function HalamanOpname() {
   // Mode Form: Input Baru (create) atau Edit Opname Tersimpan (khusus Proses 2 / master-opname)
   const [formMode, setFormMode] = useState<FormMode>("create");
   const [editingNoBuku, setEditingNoBuku] = useState<string | null>(null);
+  const [manualNoBukuP2, setManualNoBukuP2] = useState<boolean>(false);
 
   // Modal Pilih Buku untuk Edit
   const [showEditPickerModal, setShowEditPickerModal] =
@@ -593,6 +594,7 @@ export default function HalamanOpname() {
     if (loading || loadingEditDetails) return;
     setFormMode("create");
     setEditingNoBuku(null);
+    setManualNoBukuP2(false);
     setNoBukuExists(false);
     setStage1ExistsForP2(null);
     setQuickKeyword("");
@@ -696,6 +698,7 @@ export default function HalamanOpname() {
 
     setFormMode("create");
     setEditingNoBuku(null);
+    setManualNoBukuP2(false);
     setShowEditPickerModal(false);
     setNoBukuExists(false);
     setStage1ExistsForP2(null);
@@ -1383,11 +1386,13 @@ export default function HalamanOpname() {
         if (isEdit) {
           setFormMode("create");
           setEditingNoBuku(null);
+          setManualNoBukuP2(false);
           applyDraftFromStorage(2);
         } else {
           localStorage.removeItem(getDraftStorageKey(opnameStage));
           setItems([]);
           setNoBuku("");
+          setManualNoBukuP2(false);
           setTanggal(getTodayLocalDate());
           setNoBukuExists(false);
           setStage1ExistsForP2(null);
@@ -1473,6 +1478,11 @@ export default function HalamanOpname() {
   const isEditMode =
     opnameStage === 2 && formMode === "edit" && editingNoBuku !== null;
 
+  const normalizedNoBuku = noBuku.trim().toUpperCase();
+  const isNoBukuInP1Options = p1BookOptions.some(
+    (o) => o.no_buku === normalizedNoBuku
+  );
+
   return (
     <Layout>
       <style jsx global>{`
@@ -1495,11 +1505,11 @@ export default function HalamanOpname() {
       `}</style>
 
       {/* TAMPILAN LAYAR NORMAL (TEMA TERANG) */}
-      <div className="no-print max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-6 pb-24 lg:pb-8 bg-slate-50 text-slate-800 rounded-2xl shadow-sm border border-slate-200">
+      <div className="no-print max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-6 pb-24 lg:pb-8 bg-slate-50 text-slate-800 rounded-2xl shadow-sm border border-slate-200 overflow-x-hidden">
         {/* Header Title & Pemilih Proses 1 / Proses 2 + Mode Edit (Khusus Proses 2) */}
         <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 mb-2.5 sm:mb-4 shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
               <div
                 className={`p-2 sm:p-2.5 rounded-lg text-white shadow-sm shrink-0 ${
                   isEditMode
@@ -1515,8 +1525,8 @@ export default function HalamanOpname() {
                   <FiClipboard className="w-5 h-5 sm:w-6 sm:h-6" />
                 )}
               </div>
-              <div>
-                <h1 className="text-base sm:text-xl font-bold tracking-wide text-slate-900 leading-tight">
+              <div className="min-w-0">
+                <h1 className="text-base sm:text-xl font-bold tracking-wide text-slate-900 leading-tight truncate">
                   {isEditMode
                     ? `Edit Stok Opname (${editingNoBuku})`
                     : "Proses Stok Opname Master"}
@@ -1536,7 +1546,7 @@ export default function HalamanOpname() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
                 <button
                   type="button"
@@ -1666,119 +1676,147 @@ export default function HalamanOpname() {
         {/* STICKY WRAPPER: FORM HEADER + SCAN BARCODE */}
         <div className="sticky top-14 sm:top-16 z-30 bg-slate-50/95 backdrop-blur-xs pt-1 pb-2 -mx-2 px-2 sm:-mx-4 sm:px-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 sm:gap-5 bg-white p-2.5 sm:p-4 rounded-xl border border-slate-200 mb-2 sm:mb-3 shadow-xs">
-            <div className="space-y-1.5 sm:space-y-3">
+            <div className="space-y-1.5 sm:space-y-3 min-w-0">
               <div>
                 <div className="flex items-center gap-2 sm:gap-4">
                   <label className="w-20 sm:w-28 font-semibold text-[11px] sm:text-sm text-slate-600 shrink-0">
                     No Buku :
                   </label>
-                  <input
-                    type="text"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="characters"
-                    value={noBuku}
-                    readOnly={isEditMode}
-                    onChange={(e) => {
-                      if (!isEditMode) setNoBuku(e.target.value);
-                    }}
-                    onBlur={() => {
-                      if (!isEditMode) checkDuplicateNoBuku(noBuku, opnameStage);
-                    }}
-                    disabled={loading}
-                    placeholder="BK 01..."
-                    className={`flex-1 uppercase border rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none font-semibold ${
-                      isEditMode
-                        ? "bg-amber-50/70 border-amber-300 text-amber-950 cursor-not-allowed"
-                        : noBukuExists
-                        ? "bg-red-50/50 border-red-500 focus:border-red-500 text-slate-900"
-                        : "bg-slate-50 border-slate-300 focus:border-teal-600 focus:bg-white text-slate-900"
-                    }`}
-                  />
-                </div>
 
-                {!isEditMode && opnameStage === 2 && (
-                  <div className="flex items-center gap-1.5 mt-1.5 ml-24 sm:ml-32">
-                    <select
-                      value={
-                        p1BookOptions.some(
-                          (o) => o.no_buku === noBuku.trim().toUpperCase()
-                        )
-                          ? noBuku.trim().toUpperCase()
-                          : ""
-                      }
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setNoBuku(val);
-                        if (val) {
-                          checkDuplicateNoBuku(val, 2);
-                        }
-                      }}
-                      disabled={loading || loadingP1Books}
-                      className="flex-1 bg-indigo-50/70 border border-indigo-200 rounded-lg px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold text-indigo-900 focus:outline-none focus:border-indigo-500"
-                    >
-                      <option value="">
-                        {loadingP1Books
-                          ? "Memuat daftar No Buku Proses 1..."
-                          : p1BookOptions.length === 0
-                          ? "-- Belum ada No Buku Belum Gabung di Proses 1 --"
-                          : "-- Pilih No Buku Proses 1 (Belum Gabung) --"}
-                      </option>
-                      {p1BookOptions.map((opt) => (
-                        <option
-                          key={opt.no_buku}
-                          value={opt.no_buku}
-                          disabled={opt.alreadyInP2}
-                        >
-                          {opt.no_buku}
-                          {opt.tgl ? ` (${opt.tgl})` : ""}
-                          {opt.alreadyInP2 ? " — ✓ Sudah di Proses 2" : ""}
+                  {/* Proses 2 (Input Baru): Jadikan satu kotak pilihan No Buku + opsi ketik manual */}
+                  {!isEditMode && opnameStage === 2 && !manualNoBukuP2 ? (
+                    <div className="flex-1 min-w-0 flex items-center gap-1.5">
+                      <select
+                        value={normalizedNoBuku}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === "__MANUAL__") {
+                            setManualNoBukuP2(true);
+                            setNoBuku("");
+                            setNoBukuExists(false);
+                            setStage1ExistsForP2(null);
+                            return;
+                          }
+                          setNoBuku(val);
+                          if (val) {
+                            checkDuplicateNoBuku(val, 2);
+                          }
+                        }}
+                        disabled={loading || loadingP1Books}
+                        className={`flex-1 min-w-0 w-full truncate border rounded-lg px-2.5 py-1.5 text-xs sm:text-sm font-semibold focus:outline-none ${
+                          noBukuExists
+                            ? "bg-red-50/50 border-red-500 text-red-900"
+                            : "bg-indigo-50/70 border-indigo-200 focus:border-indigo-500 text-indigo-950"
+                        }`}
+                      >
+                        <option value="">
+                          {loadingP1Books
+                            ? "Memuat daftar No Buku..."
+                            : p1BookOptions.length === 0
+                            ? "-- Belum ada No Buku P1 --"
+                            : "-- Pilih No Buku Proses 1 --"}
                         </option>
-                      ))}
-                    </select>
+                        {normalizedNoBuku !== "" && !isNoBukuInP1Options && (
+                          <option value={normalizedNoBuku}>
+                            {normalizedNoBuku}
+                          </option>
+                        )}
+                        {p1BookOptions.map((opt) => (
+                          <option
+                            key={opt.no_buku}
+                            value={opt.no_buku}
+                            disabled={opt.alreadyInP2}
+                          >
+                            {opt.no_buku}
+                            {opt.tgl ? ` (${opt.tgl})` : ""}
+                            {opt.alreadyInP2 ? " — ✓ Sudah di P2" : ""}
+                          </option>
+                        ))}
+                        <option value="__MANUAL__">
+                          ✎ Ketik No Buku Manual...
+                        </option>
+                      </select>
 
-                    <button
-                      type="button"
-                      onClick={loadP1BookOptions}
-                      disabled={loadingP1Books}
-                      title="Refresh daftar No Buku Proses 1"
-                      className="p-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition shrink-0"
-                    >
-                      <FiRefreshCw
-                        className={`w-3.5 h-3.5 ${
-                          loadingP1Books ? "animate-spin" : ""
+                      <button
+                        type="button"
+                        onClick={loadP1BookOptions}
+                        disabled={loadingP1Books}
+                        title="Refresh daftar No Buku Proses 1"
+                        className="p-1.5 sm:p-2 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition shrink-0"
+                      >
+                        <FiRefreshCw
+                          className={`w-3.5 h-3.5 ${
+                            loadingP1Books ? "animate-spin" : ""
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex-1 min-w-0 flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="characters"
+                        value={noBuku}
+                        readOnly={isEditMode}
+                        onChange={(e) => {
+                          if (!isEditMode) setNoBuku(e.target.value);
+                        }}
+                        onBlur={() => {
+                          if (!isEditMode)
+                            checkDuplicateNoBuku(noBuku, opnameStage);
+                        }}
+                        disabled={loading}
+                        placeholder="BK 01..."
+                        className={`flex-1 min-w-0 w-full uppercase border rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none font-semibold ${
+                          isEditMode
+                            ? "bg-amber-50/70 border-amber-300 text-amber-950 cursor-not-allowed"
+                            : noBukuExists
+                            ? "bg-red-50/50 border-red-500 focus:border-red-500 text-slate-900"
+                            : "bg-slate-50 border-slate-300 focus:border-teal-600 focus:bg-white text-slate-900"
                         }`}
                       />
-                    </button>
-                  </div>
-                )}
+                      {!isEditMode && opnameStage === 2 && manualNoBukuP2 && (
+                        <button
+                          type="button"
+                          onClick={() => setManualNoBukuP2(false)}
+                          className="px-2 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold shrink-0"
+                          title="Kembali ke pilihan daftar No Buku"
+                        >
+                          Pilih
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 {!isEditMode && checkingNoBuku && (
-                  <p className="text-[10px] text-slate-500 mt-0.5 ml-24 sm:ml-32">
+                  <p className="text-[10px] text-slate-500 mt-0.5 ml-22 sm:ml-32">
                     Mengecek nomor buku di Proses {opnameStage}...
                   </p>
                 )}
                 {!isEditMode && noBukuExists && (
-                  <p className="text-[10px] text-red-600 font-semibold mt-0.5 flex items-center gap-1 ml-24 sm:ml-32">
+                  <p className="text-[10px] text-red-600 font-semibold mt-0.5 flex items-center gap-1 ml-22 sm:ml-32">
                     <FiAlertTriangle className="w-3 h-3 shrink-0" />
-                    Nomor buku &quot;{noBuku.trim().toUpperCase()}&quot; sudah terdaftar di Proses {opnameStage}!
+                    Nomor buku &quot;{normalizedNoBuku}&quot; sudah terdaftar di Proses {opnameStage}!
                   </p>
                 )}
                 {!isEditMode &&
                   !noBukuExists &&
                   !checkingNoBuku &&
                   opnameStage === 2 &&
-                  noBuku.trim() !== "" &&
+                  normalizedNoBuku !== "" &&
                   stage1ExistsForP2 !== null && (
                     <p
-                      className={`text-[10px] font-semibold mt-0.5 flex items-center gap-1 ml-24 sm:ml-32 ${
+                      className={`text-[10px] font-semibold mt-0.5 flex items-center gap-1 ml-22 sm:ml-32 ${
                         stage1ExistsForP2 ? "text-emerald-700" : "text-amber-600"
                       }`}
                     >
                       <FiInfo className="w-3 h-3 shrink-0" />
                       {stage1ExistsForP2
-                        ? `No. Buku "${noBuku.trim().toUpperCase()}" sudah ada di Proses 1 — siap diinput untuk Proses 2.`
-                        : `Info: No. Buku "${noBuku.trim().toUpperCase()}" belum tercatat di Proses 1.`}
+                        ? `No. Buku "${normalizedNoBuku}" sudah ada di Proses 1 — siap diinput untuk Proses 2.`
+                        : `Info: No. Buku "${normalizedNoBuku}" belum tercatat di Proses 1.`}
                     </p>
                   )}
               </div>
@@ -1791,7 +1829,7 @@ export default function HalamanOpname() {
                   type="date"
                   value={tanggal}
                   onChange={(e) => setTanggal(e.target.value)}
-                  className="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-teal-600 focus:bg-white text-slate-900"
+                  className="flex-1 min-w-0 w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-teal-600 focus:bg-white text-slate-900"
                 />
               </div>
               <div className="flex items-center gap-2 sm:gap-4">
@@ -1805,12 +1843,12 @@ export default function HalamanOpname() {
                   value={penulis}
                   onChange={(e) => setPenulis(e.target.value)}
                   placeholder="NAMA PENULIS..."
-                  className="flex-1 uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-teal-600 focus:bg-white text-slate-900 font-medium"
+                  className="flex-1 min-w-0 w-full uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-teal-600 focus:bg-white text-slate-900 font-medium"
                 />
               </div>
             </div>
 
-            <div className="space-y-1.5 sm:space-y-3">
+            <div className="space-y-1.5 sm:space-y-3 min-w-0">
               <div className="flex items-center gap-2 sm:gap-4">
                 <label className="w-20 sm:w-28 font-semibold text-[11px] sm:text-sm text-slate-600 shrink-0">
                   Penghitung :
@@ -1822,7 +1860,7 @@ export default function HalamanOpname() {
                   value={penghitung}
                   onChange={(e) => setPenghitung(e.target.value)}
                   placeholder="NAMA PENGHITUNG..."
-                  className="flex-1 uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-teal-600 focus:bg-white text-slate-900 font-medium"
+                  className="flex-1 min-w-0 w-full uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-teal-600 focus:bg-white text-slate-900 font-medium"
                 />
               </div>
               <div className="flex items-center gap-2 sm:gap-4">
@@ -1836,7 +1874,7 @@ export default function HalamanOpname() {
                   value={pengawas}
                   onChange={(e) => setPengawas(e.target.value)}
                   placeholder="NAMA PENGAWAS..."
-                  className="flex-1 uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-teal-600 focus:bg-white text-slate-900 font-medium"
+                  className="flex-1 min-w-0 w-full uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-teal-600 focus:bg-white text-slate-900 font-medium"
                 />
               </div>
             </div>
@@ -1845,7 +1883,7 @@ export default function HalamanOpname() {
           {/* SCAN BARCODE */}
           <div className="relative bg-white p-2 sm:p-3 rounded-xl border border-teal-200 shadow-sm">
             <div className="flex items-center gap-2">
-              <div className="relative flex-1">
+              <div className="relative flex-1 min-w-0">
                 <FiSearch className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-teal-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   ref={quickInputRef}
@@ -2246,7 +2284,7 @@ export default function HalamanOpname() {
               {/* Input Pencarian di dalam Modal */}
               <div className="p-2.5 sm:p-3 bg-slate-50 border-b border-slate-200 shrink-0">
                 <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
+                  <div className="relative flex-1 min-w-0">
                     <FiSearch className="w-4 h-4 text-teal-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       ref={modalQuickInputRef}
@@ -2569,7 +2607,7 @@ export default function HalamanOpname() {
                   <div className="flex justify-between gap-2">
                     <span className="text-slate-500">No Buku</span>
                     <span className="font-bold text-slate-900 font-mono">
-                      {noBuku.trim().toUpperCase()}
+                      {normalizedNoBuku}
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">
@@ -2853,7 +2891,7 @@ export default function HalamanOpname() {
           <div className="text-right text-[11px]">
             <div>
               <span className="font-semibold">No Buku:</span>{" "}
-              {noBuku.trim().toUpperCase() || "-"}
+              {normalizedNoBuku || "-"}
             </div>
             <div>
               <span className="font-semibold">Tanggal:</span>{" "}

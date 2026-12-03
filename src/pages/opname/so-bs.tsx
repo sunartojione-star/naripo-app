@@ -46,7 +46,7 @@ interface BarangBs {
 interface DetailBsItem {
   no_urut: number;
   kd_bs: string;
-  nama_br: string;
+  nama_bs: string;
   satuan: string;
   hpp: number;
   qty: number;
@@ -101,9 +101,9 @@ const getBsName = (b: BarangBs): string =>
 
 const getBsHpp = (b: BarangBs): number => {
   const raw =
-    b.nilai_anggota ??
-    b.nilai_pcs ??
     b.nilai_sp ??
+    b.nilai_pcs ??
+    b.nilai_anggota ??
     b.hpp_terakhir ??
     b.hpp_akhir ??
     b.h_beli ??
@@ -145,6 +145,10 @@ export default function SoBsPage() {
 
   // Ref Tabel & Input
   const tableContainerRef = useRef<HTMLDivElement>(null);
+  const noBukuInputRef = useRef<HTMLInputElement>(null);
+  const penulisInputRef = useRef<HTMLInputElement>(null);
+  const penghitungInputRef = useRef<HTMLInputElement>(null);
+  const pengawasInputRef = useRef<HTMLInputElement>(null);
   const quickInputRef = useRef<HTMLInputElement>(null);
   const modalQuickInputRef = useRef<HTMLInputElement>(null);
   const mobileQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
@@ -155,6 +159,7 @@ export default function SoBsPage() {
   );
   const quickAbortRef = useRef<AbortController | null>(null);
   const bsEndpointRef = useRef<string>("bs");
+  const hasInitialFocusedRef = useRef(false);
 
   // Quick Search / Barcode
   const [quickKeyword, setQuickKeyword] = useState("");
@@ -262,9 +267,14 @@ export default function SoBsPage() {
         setCatatan(parsed.catatan || "-");
         if (Array.isArray(parsed.items)) {
           setItems(
-            parsed.items.map((it: DetailBsItem, idx: number) => ({
-              ...it,
+            parsed.items.map((it: any, idx: number) => ({
               no_urut: idx + 1,
+              kd_bs: String(it.kd_bs || "").trim().toUpperCase(),
+              nama_bs: String(it.nama_bs || it.nama_br || "-").trim(),
+              satuan: String(it.satuan || "PCS").trim(),
+              hpp: Number(it.hpp) || 0,
+              qty: Number(it.qty) || 0,
+              sub_total: Number(it.sub_total) || 0,
             }))
           );
         }
@@ -272,6 +282,17 @@ export default function SoBsPage() {
     }
     setIsMounted(true);
   }, []);
+
+  // Fokus otomatis ke No Buku saat halaman pertama kali dibuka
+  useEffect(() => {
+    if (isMounted && authChecked && !hasInitialFocusedRef.current) {
+      hasInitialFocusedRef.current = true;
+      const timer = setTimeout(() => {
+        noBukuInputRef.current?.focus();
+      }, 60);
+      return () => clearTimeout(timer);
+    }
+  }, [isMounted, authChecked]);
 
   // Simpan Draft Otomatis saat mode create
   useEffect(() => {
@@ -382,14 +403,16 @@ export default function SoBsPage() {
       const rawDetails = Array.isArray(json?.data) ? json.data : [];
 
       const loaded: DetailBsItem[] = rawDetails.map((d: any, idx: number) => {
-        const hppVal = Number(d?.hpp ?? d?.nilai ?? d?.harga ?? 0) || 0;
+        const hppVal = Number(d?.nilai ?? d?.hpp ?? d?.harga ?? 0) || 0;
         const qtyVal = Number(d?.qty ?? d?.QTY ?? 0) || 0;
         const subVal =
-          Number(d?.sub_total ?? d?.subtotal ?? hppVal * qtyVal) || 0;
+          Number(d?.subtotal ?? d?.sub_total ?? hppVal * qtyVal) || 0;
         return {
           no_urut: idx + 1,
           kd_bs: String(d?.kd_bs || d?.kd_br || "").trim().toUpperCase(),
-          nama_br: String(d?.nama_br || d?.nama_bs || d?.nama || "-").trim(),
+          nama_bs: String(
+            d?.nama_bs || d?.bs?.nama || d?.nama || d?.nama_br || "-"
+          ).trim(),
           satuan: String(d?.satuan || "PCS").trim(),
           hpp: hppVal,
           qty: qtyVal,
@@ -431,7 +454,9 @@ export default function SoBsPage() {
     setPengawas("");
     setCatatan("-");
     setItems([]);
-    focusQuickInput();
+    setTimeout(() => {
+      noBukuInputRef.current?.focus();
+    }, 50);
   };
 
   const playBeep = () => {
@@ -461,7 +486,7 @@ export default function SoBsPage() {
     const newItem: DetailBsItem = {
       no_urut: targetIndex + 1,
       kd_bs: getBsCode(barang),
-      nama_br: getBsName(barang),
+      nama_bs: getBsName(barang),
       satuan: String(barang.satuan || "PCS").trim(),
       hpp,
       qty: 1,
@@ -677,6 +702,7 @@ export default function SoBsPage() {
     if (e.key === "Escape") {
       e.preventDefault();
       setShowQuickDropdown(false);
+      focusQuickInput(true);
       return;
     }
 
@@ -780,6 +806,13 @@ export default function SoBsPage() {
     });
   };
 
+  const handleQtyKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      focusQuickInput(true);
+    }
+  };
+
   const handleClearCurrentRow = () => {
     if (selectedItemIndex === null) return;
     setItems((prev) =>
@@ -833,6 +866,8 @@ export default function SoBsPage() {
       .trim()
       .toUpperCase();
 
+    let masterCreatedInThisRun = false;
+
     try {
       const masterPayload = {
         no_buku: cleanNoBuku,
@@ -862,22 +897,35 @@ export default function SoBsPage() {
         );
       }
 
-      if (formMode === "edit" && editingNoBuku) {
-        await fetch(`${DETAIL_ENDPOINT}/${encodeURIComponent(editingNoBuku)}`, {
-          method: "DELETE",
-          headers: getHeaders(),
-        });
+      if (formMode === "create") {
+        masterCreatedInThisRun = true;
       }
 
+      if (formMode === "edit" && editingNoBuku) {
+        const delRes = await fetch(
+          `${DETAIL_ENDPOINT}/${encodeURIComponent(editingNoBuku)}`,
+          {
+            method: "DELETE",
+            headers: getHeaders(),
+          }
+        );
+        const delJson = await delRes.json().catch(() => null);
+        if (!delRes.ok || delJson?.status === false) {
+          throw new Error(
+            delJson?.message || "Gagal memperbarui detail SO BS lama."
+          );
+        }
+      }
+
+      // Sesuai struktur kolom SQL Server Detail_Opname_BS:
+      // no_buku, kd_bs, qty, nilai, subtotal, no_urut
       const detailPayload = items.map((it, idx) => ({
         no_buku: cleanNoBuku,
-        no_urut: idx + 1,
         kd_bs: it.kd_bs,
-        nama_br: it.nama_br,
-        satuan: it.satuan,
-        hpp: it.hpp,
         qty: it.qty,
-        sub_total: it.sub_total,
+        nilai: it.hpp,
+        subtotal: it.sub_total,
+        no_urut: idx + 1,
       }));
 
       const detailRes = await fetch(DETAIL_ENDPOINT, {
@@ -909,6 +957,15 @@ export default function SoBsPage() {
         )} qty) berhasil disimpan.`,
       });
     } catch (err: any) {
+      if (masterCreatedInThisRun) {
+        try {
+          await fetch(`${MASTER_ENDPOINT}/${encodeURIComponent(cleanNoBuku)}`, {
+            method: "DELETE",
+            headers: getHeaders(),
+          });
+        } catch {}
+      }
+
       setSaveFeedbackModal({
         type: "error",
         title: "Gagal Menyimpan",
@@ -1021,10 +1078,18 @@ export default function SoBsPage() {
                   No Buku :
                 </label>
                 <input
+                  ref={noBukuInputRef}
                   type="text"
+                  enterKeyHint="next"
                   value={noBuku}
                   readOnly={isEditMode}
                   onChange={(e) => !isEditMode && setNoBuku(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      penulisInputRef.current?.focus();
+                    }
+                  }}
                   placeholder="BK BS 01..."
                   className={`flex-1 uppercase border rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none font-semibold ${
                     isEditMode
@@ -1051,9 +1116,17 @@ export default function SoBsPage() {
                   Penulis :
                 </label>
                 <input
+                  ref={penulisInputRef}
                   type="text"
+                  enterKeyHint="next"
                   value={penulis}
                   onChange={(e) => setPenulis(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      penghitungInputRef.current?.focus();
+                    }
+                  }}
                   placeholder="NAMA PENULIS..."
                   className="flex-1 uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900 font-medium"
                 />
@@ -1066,9 +1139,17 @@ export default function SoBsPage() {
                   Penghitung :
                 </label>
                 <input
+                  ref={penghitungInputRef}
                   type="text"
+                  enterKeyHint="next"
                   value={penghitung}
                   onChange={(e) => setPenghitung(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      pengawasInputRef.current?.focus();
+                    }
+                  }}
                   placeholder="NAMA PENGHITUNG..."
                   className="flex-1 uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900 font-medium"
                 />
@@ -1079,9 +1160,17 @@ export default function SoBsPage() {
                   Pengawas :
                 </label>
                 <input
+                  ref={pengawasInputRef}
                   type="text"
+                  enterKeyHint="next"
                   value={pengawas}
                   onChange={(e) => setPengawas(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      focusQuickInput(true);
+                    }
+                  }}
                   placeholder="NAMA PENGAWAS..."
                   className="flex-1 uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900 font-medium"
                 />
@@ -1172,7 +1261,7 @@ export default function SoBsPage() {
                       </span>
                     </div>
                     <p className="text-xs font-semibold text-slate-900 mt-0.5 break-words">
-                      {item.nama_br}
+                      {item.nama_bs}
                     </p>
                   </div>
                   <FiEdit2 className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
@@ -1203,10 +1292,12 @@ export default function SoBsPage() {
                       }}
                       type="text"
                       inputMode="numeric"
+                      enterKeyHint="done"
                       maxLength={4}
                       value={item.qty}
                       onFocus={(e) => e.target.select()}
                       onChange={(e) => handleQtyChange(idx, e.target.value)}
+                      onKeyDown={handleQtyKeyDown}
                       className="w-11 h-7 bg-white text-center text-slate-900 rounded border border-amber-400 font-mono text-xs font-bold"
                     />
                     <button
@@ -1290,7 +1381,7 @@ export default function SoBsPage() {
                       {item.kd_bs}
                     </td>
                     <td className="p-2 border-r border-slate-100 font-medium text-slate-900">
-                      {item.nama_br}
+                      {item.nama_bs}
                     </td>
                     <td className="p-2 border-r border-slate-100 text-center text-slate-600">
                       {item.satuan}
@@ -1316,10 +1407,12 @@ export default function SoBsPage() {
                           }}
                           type="text"
                           inputMode="numeric"
+                          enterKeyHint="done"
                           maxLength={4}
                           value={item.qty}
                           onFocus={(e) => e.target.select()}
                           onChange={(e) => handleQtyChange(idx, e.target.value)}
+                          onKeyDown={handleQtyKeyDown}
                           className="w-12 bg-white text-center text-slate-900 py-0.5 rounded border border-amber-400 font-mono text-sm font-bold"
                         />
                         <button
@@ -1703,7 +1796,15 @@ export default function SoBsPage() {
               <div className="p-3 bg-slate-50 flex justify-end">
                 <button
                   type="button"
-                  onClick={() => setSaveFeedbackModal(null)}
+                  onClick={() => {
+                    const wasSuccess = saveFeedbackModal.type === "success";
+                    setSaveFeedbackModal(null);
+                    if (wasSuccess) {
+                      setTimeout(() => {
+                        noBukuInputRef.current?.focus();
+                      }, 50);
+                    }
+                  }}
                   className="px-5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold"
                 >
                   OK
@@ -1759,7 +1860,7 @@ export default function SoBsPage() {
                   {currentSelectedItem.kd_bs} • {currentSelectedItem.satuan}
                 </p>
                 <p className="text-sm font-semibold text-slate-900">
-                  {currentSelectedItem.nama_br}
+                  {currentSelectedItem.nama_bs}
                 </p>
                 <div className="flex items-center justify-center gap-3 pt-2">
                   <button
@@ -1772,10 +1873,19 @@ export default function SoBsPage() {
                   <input
                     type="text"
                     inputMode="numeric"
+                    enterKeyHint="done"
                     value={currentSelectedItem.qty}
+                    onFocus={(e) => e.target.select()}
                     onChange={(e) =>
                       handleQtyChange(selectedItemIndex, e.target.value)
                     }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        setShowActionModal(false);
+                        focusQuickInput(true);
+                      }
+                    }}
                     className="w-20 h-10 text-center border-2 border-amber-400 rounded-xl font-mono font-bold text-lg"
                   />
                   <button
@@ -1844,7 +1954,7 @@ export default function SoBsPage() {
               <tr key={i}>
                 <td className="border border-black p-1 text-center">{i + 1}</td>
                 <td className="border border-black p-1 font-mono">{it.kd_bs}</td>
-                <td className="border border-black p-1">{it.nama_br}</td>
+                <td className="border border-black p-1">{it.nama_bs}</td>
                 <td className="border border-black p-1 text-center">
                   {it.satuan}
                 </td>

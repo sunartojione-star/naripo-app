@@ -319,7 +319,7 @@ export default function Home() {
               </div>
 
               {/* MENU UMUM (SEMUA USER) */}
-              <div className="w-full grid grid-cols-2 sm:grid-cols-5 gap-1.5 sm:gap-3">
+              <div className="w-full grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 sm:gap-3">
                 <button
                   type="button"
                   onClick={() => navigateWithAuth("/BS/halamanBS")}
@@ -359,10 +359,19 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => navigateWithAuth("/cek-faktur")}
-                  className="col-span-2 sm:col-span-1 bg-teal-600 hover:bg-teal-700 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
+                  className="bg-teal-600 hover:bg-teal-700 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
                 >
                   <FiFileText className="w-3.5 h-3.5 shrink-0" />
                   <span>CEK FAKTUR</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateWithAuth("/cek-barang-kosong")}
+                  className="bg-rose-600 hover:bg-rose-700 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
+                >
+                  <FiPackage className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">CEK BARANG KOSONG</span>
                 </button>
               </div>
 
