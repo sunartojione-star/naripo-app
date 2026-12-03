@@ -1,0 +1,1867 @@
+"use client";
+
+import { useState, useEffect, useRef } from "react";
+import { useRouter } from "next/router";
+import Link from "next/link";
+import Head from "next/head";
+import Layout from "@/components/Layout";
+import {
+  FiPlus,
+  FiSave,
+  FiSearch,
+  FiBox,
+  FiMinus,
+  FiTrash2,
+  FiEdit2,
+  FiCheckCircle,
+  FiX,
+  FiCamera,
+  FiAlertTriangle,
+  FiDownload,
+  FiRefreshCw,
+  FiFolder,
+  FiClipboard,
+} from "react-icons/fi";
+
+interface BarangBs {
+  kd_bs?: string;
+  kd_br?: string;
+  nama?: string;
+  nama_bs?: string;
+  nama_br?: string;
+  merk?: string;
+  satuan?: string;
+  nilai_anggota?: number | string;
+  nilai_pcs?: number | string;
+  nilai_sp?: number | string;
+  hpp_terakhir?: number | string;
+  hpp_akhir?: number | string;
+  h_beli?: number | string;
+  harga_beli?: number | string;
+  hpp?: number | string;
+  harga?: number | string;
+  barcode?: string;
+}
+
+interface DetailBsItem {
+  no_urut: number;
+  kd_bs: string;
+  nama_br: string;
+  satuan: string;
+  hpp: number;
+  qty: number;
+  sub_total: number;
+}
+
+interface SavedMasterBs {
+  no_buku: string;
+  tgl?: string;
+  Penulis?: string;
+  Penghitung?: string;
+  Pengawas?: string;
+  UserID?: string;
+  Ket?: string;
+  Jenis?: string;
+  status?: string;
+}
+
+interface SaveFeedbackModal {
+  type: "success" | "error" | "warning";
+  title: string;
+  message: string;
+}
+
+const QUICK_PAGE_STEP = 5;
+const DRAFT_KEY = "opname_bs_draft_data";
+
+const getTodayLocalDate = (): string => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const formatShortDate = (raw: string): string => {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const datePart = s.split("T")[0].split(" ")[0];
+  const parts = datePart.split("-");
+  if (parts.length === 3) {
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+  return datePart;
+};
+
+const getBsCode = (b: BarangBs): string =>
+  String(b.kd_bs || b.kd_br || "").trim().toUpperCase();
+
+const getBsName = (b: BarangBs): string =>
+  String(b.nama_bs || b.nama || b.nama_br || "-").trim();
+
+const getBsHpp = (b: BarangBs): number => {
+  const raw =
+    b.nilai_anggota ??
+    b.nilai_pcs ??
+    b.nilai_sp ??
+    b.hpp_terakhir ??
+    b.hpp_akhir ??
+    b.h_beli ??
+    b.harga_beli ??
+    b.hpp ??
+    b.harga ??
+    0;
+  const num = typeof raw === "string" ? parseFloat(raw) : Number(raw);
+  return Number.isFinite(num) ? num : 0;
+};
+
+export default function SoBsPage() {
+  const router = useRouter();
+  const [authChecked, setAuthChecked] = useState(false);
+  const [isMounted, setIsMounted] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState("ADMIN");
+
+  // Mode Input Baru / Edit Buku Tersimpan
+  const [formMode, setFormMode] = useState<"create" | "edit">("create");
+  const [editingNoBuku, setEditingNoBuku] = useState<string | null>(null);
+
+  // Header Form
+  const [noBuku, setNoBuku] = useState("");
+  const [tanggal, setTanggal] = useState(() => getTodayLocalDate());
+  const [penulis, setPenulis] = useState("");
+  const [penghitung, setPenghitung] = useState("");
+  const [pengawas, setPengawas] = useState("");
+  const [catatan, setCatatan] = useState("-");
+
+  // Detail Items
+  const [items, setItems] = useState<DetailBsItem[]>([]);
+
+  // Modal Daftar Buku SO BS
+  const [showBooksModal, setShowBooksModal] = useState(false);
+  const [bookList, setBookList] = useState<SavedMasterBs[]>([]);
+  const [bookSearch, setBookSearch] = useState("");
+  const [loadingBooks, setLoadingBooks] = useState(false);
+
+  // Ref Tabel & Input
+  const tableContainerRef = useRef<HTMLDivElement>(null);
+  const quickInputRef = useRef<HTMLInputElement>(null);
+  const modalQuickInputRef = useRef<HTMLInputElement>(null);
+  const mobileQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const desktopQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const quickOptionRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const quickSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+  const quickAbortRef = useRef<AbortController | null>(null);
+  const bsEndpointRef = useRef<string>("bs");
+
+  // Quick Search / Barcode
+  const [quickKeyword, setQuickKeyword] = useState("");
+  const [quickResults, setQuickResults] = useState<BarangBs[]>([]);
+  const [quickSearching, setQuickSearching] = useState(false);
+  const [showQuickDropdown, setShowQuickDropdown] = useState(false);
+  const [quickHighlight, setQuickHighlight] = useState(0);
+
+  // Kamera Barcode Scanner
+  const [showCameraModal, setShowCameraModal] = useState(false);
+  const [cameraError, setCameraError] = useState("");
+  const html5QrCodeRef = useRef<any>(null);
+
+  // Modal Edit/Hapus Baris & Konfirmasi Simpan
+  const [selectedItemIndex, setSelectedItemIndex] = useState<number | null>(
+    null
+  );
+  const [showActionModal, setShowActionModal] = useState(false);
+  const [showSaveConfirmModal, setShowSaveConfirmModal] = useState(false);
+  const [saveFeedbackModal, setSaveFeedbackModal] =
+    useState<SaveFeedbackModal | null>(null);
+
+  const rawApiUrl =
+    process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api";
+  const apiUrl = rawApiUrl.replace(/\/$/, "");
+  const MASTER_ENDPOINT = `${apiUrl}/master-opname-bs`;
+  const DETAIL_ENDPOINT = `${apiUrl}/detail-opname-bs`;
+
+  const formatAngka = (val: number | string | undefined | null) => {
+    if (!val && val !== 0) return "0";
+    const num = typeof val === "string" ? parseFloat(val) : val;
+    if (isNaN(num)) return "0";
+    return Math.round(num).toLocaleString("id-ID");
+  };
+
+  const focusQuickInput = (immediate = false) => {
+    const run = () => {
+      if (quickInputRef.current) {
+        quickInputRef.current.focus();
+        quickInputRef.current.select();
+        quickInputRef.current.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }
+    };
+    if (immediate) run();
+    else setTimeout(run, 50);
+  };
+
+  // Cek hak akses (Admin, Pengurus, Karyawan)
+  useEffect(() => {
+    const token =
+      localStorage.getItem("token") || localStorage.getItem("auth_token");
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+
+    try {
+      const storedUser = localStorage.getItem("user");
+      if (storedUser) {
+        const u = JSON.parse(storedUser);
+        const role = String(u.role || u.Hak || u.level_user || "")
+          .trim()
+          .toLowerCase();
+
+        const isAllowed =
+          role === "admin" ||
+          role === "pengurus" ||
+          role === "karyawan" ||
+          role === "super admin" ||
+          role === "superadmin" ||
+          role === "kasir" ||
+          Number(u.level_user) === 1 ||
+          u.is_admin === true ||
+          u.is_admin === 1;
+
+        if (!isAllowed) {
+          router.replace("/");
+          return;
+        }
+        setCurrentUserId(
+          String(u.username || u.name || u.nama || "ADMIN").toUpperCase()
+        );
+      }
+    } catch (e) {
+      console.error("Gagal membaca data user:", e);
+    }
+
+    setAuthChecked(true);
+  }, [router]);
+
+  // Load Draft Otomatis
+  useEffect(() => {
+    const savedData = localStorage.getItem(DRAFT_KEY);
+    if (savedData) {
+      try {
+        const parsed = JSON.parse(savedData);
+        setNoBuku(parsed.noBuku || "");
+        setTanggal(parsed.tanggal || getTodayLocalDate());
+        setPenulis(parsed.penulis || "");
+        setPenghitung(parsed.penghitung || "");
+        setPengawas(parsed.pengawas || "");
+        setCatatan(parsed.catatan || "-");
+        if (Array.isArray(parsed.items)) {
+          setItems(
+            parsed.items.map((it: DetailBsItem, idx: number) => ({
+              ...it,
+              no_urut: idx + 1,
+            }))
+          );
+        }
+      } catch {}
+    }
+    setIsMounted(true);
+  }, []);
+
+  // Simpan Draft Otomatis saat mode create
+  useEffect(() => {
+    if (!isMounted || formMode !== "create") return;
+    localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        noBuku,
+        tanggal,
+        penulis,
+        penghitung,
+        pengawas,
+        catatan,
+        items,
+      })
+    );
+  }, [
+    noBuku,
+    tanggal,
+    penulis,
+    penghitung,
+    pengawas,
+    catatan,
+    items,
+    formMode,
+    isMounted,
+  ]);
+
+  useEffect(() => {
+    setQuickHighlight(0);
+  }, [quickResults]);
+
+  useEffect(() => {
+    if (!showQuickDropdown) return;
+    const el = quickOptionRefs.current[quickHighlight];
+    if (el) el.scrollIntoView({ block: "nearest" });
+  }, [quickHighlight, showQuickDropdown]);
+
+  // Pindahkan fokus ke input di dalam popup melayang saat popup pencarian terbuka
+  useEffect(() => {
+    if (showQuickDropdown) {
+      const timer = setTimeout(() => {
+        const el = modalQuickInputRef.current;
+        if (el) {
+          el.focus();
+          const len = el.value.length;
+          try {
+            el.setSelectionRange(len, len);
+          } catch {}
+        }
+      }, 20);
+      return () => clearTimeout(timer);
+    }
+  }, [showQuickDropdown]);
+
+  useEffect(() => {
+    return () => {
+      if (quickSearchTimerRef.current)
+        clearTimeout(quickSearchTimerRef.current);
+      quickAbortRef.current?.abort();
+      if (html5QrCodeRef.current) {
+        try {
+          html5QrCodeRef.current.stop();
+        } catch {}
+      }
+    };
+  }, []);
+
+  const getHeaders = () => {
+    const token =
+      localStorage.getItem("token") || localStorage.getItem("auth_token");
+    return {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  };
+
+  // Muat Daftar Buku SO BS Tersimpan
+  const loadSavedBooks = async (keyword = "") => {
+    setLoadingBooks(true);
+    try {
+      const qs = keyword.trim()
+        ? `?search=${encodeURIComponent(keyword.trim())}`
+        : "";
+      const res = await fetch(`${MASTER_ENDPOINT}${qs}`, {
+        headers: getHeaders(),
+      });
+      const json = await res.json().catch(() => null);
+      const list = Array.isArray(json?.data) ? json.data : [];
+      setBookList(list);
+    } catch (err) {
+      console.error("Gagal memuat daftar buku SO BS:", err);
+      setBookList([]);
+    } finally {
+      setLoadingBooks(false);
+    }
+  };
+
+  const handleSelectBookToEdit = async (book: SavedMasterBs) => {
+    setLoading(true);
+    try {
+      const res = await fetch(
+        `${DETAIL_ENDPOINT}/${encodeURIComponent(book.no_buku)}`,
+        { headers: getHeaders() }
+      );
+      const json = await res.json().catch(() => null);
+      const rawDetails = Array.isArray(json?.data) ? json.data : [];
+
+      const loaded: DetailBsItem[] = rawDetails.map((d: any, idx: number) => {
+        const hppVal = Number(d?.hpp ?? d?.nilai ?? d?.harga ?? 0) || 0;
+        const qtyVal = Number(d?.qty ?? d?.QTY ?? 0) || 0;
+        const subVal =
+          Number(d?.sub_total ?? d?.subtotal ?? hppVal * qtyVal) || 0;
+        return {
+          no_urut: idx + 1,
+          kd_bs: String(d?.kd_bs || d?.kd_br || "").trim().toUpperCase(),
+          nama_br: String(d?.nama_br || d?.nama_bs || d?.nama || "-").trim(),
+          satuan: String(d?.satuan || "PCS").trim(),
+          hpp: hppVal,
+          qty: qtyVal,
+          sub_total: subVal,
+        };
+      });
+
+      setFormMode("edit");
+      setEditingNoBuku(book.no_buku);
+      setNoBuku(book.no_buku);
+      setTanggal(
+        book.tgl ? String(book.tgl).split("T")[0] : getTodayLocalDate()
+      );
+      setPenulis(String(book.Penulis || "").toUpperCase());
+      setPenghitung(String(book.Penghitung || "").toUpperCase());
+      setPengawas(String(book.Pengawas || "").toUpperCase());
+      setCatatan(String(book.Ket || "-") || "-");
+      setItems(loaded);
+      setShowBooksModal(false);
+      focusQuickInput();
+    } catch {
+      setSaveFeedbackModal({
+        type: "error",
+        title: "Gagal Memuat",
+        message: "Tidak dapat mengambil detail buku SO BS.",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCancelEdit = () => {
+    setFormMode("create");
+    setEditingNoBuku(null);
+    setNoBuku("");
+    setTanggal(getTodayLocalDate());
+    setPenulis("");
+    setPenghitung("");
+    setPengawas("");
+    setCatatan("-");
+    setItems([]);
+    focusQuickInput();
+  };
+
+  const playBeep = () => {
+    try {
+      const audioCtx = new (window.AudioContext ||
+        (window as any).webkitAudioContext)();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+      gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.15);
+    } catch {}
+  };
+
+  const addItemToList = (barang: BarangBs) => {
+    if (quickSearchTimerRef.current) clearTimeout(quickSearchTimerRef.current);
+    quickAbortRef.current?.abort();
+
+    const targetIndex = items.length;
+    const hpp = getBsHpp(barang);
+
+    const newItem: DetailBsItem = {
+      no_urut: targetIndex + 1,
+      kd_bs: getBsCode(barang),
+      nama_br: getBsName(barang),
+      satuan: String(barang.satuan || "PCS").trim(),
+      hpp,
+      qty: 1,
+      sub_total: hpp,
+    };
+
+    setItems((prev) => [...prev, newItem]);
+    setQuickKeyword("");
+    setQuickResults([]);
+    setShowQuickDropdown(false);
+
+    setTimeout(() => {
+      const isMobile =
+        typeof window !== "undefined" && window.innerWidth < 768;
+      const inputEl = isMobile
+        ? mobileQtyInputRefs.current[targetIndex]
+        : desktopQtyInputRefs.current[targetIndex];
+      if (inputEl) {
+        inputEl.focus();
+        inputEl.select();
+        inputEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }, 60);
+  };
+
+  // Cari data BS langsung dari BSController (/bs, fallback ke /bsss bila 404)
+  const searchBarangBs = async (
+    keyword: string,
+    signal?: AbortSignal
+  ): Promise<BarangBs[]> => {
+    const token =
+      localStorage.getItem("token") || localStorage.getItem("auth_token");
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+
+    const perPage = 50;
+    const candidates = Array.from(
+      new Set([bsEndpointRef.current, "bs", "bsss"])
+    );
+
+    let activeSlug = bsEndpointRef.current;
+    let firstRes: Response | null = null;
+
+    for (const slug of candidates) {
+      const res = await fetch(
+        `${apiUrl}/${slug}?search=${encodeURIComponent(
+          keyword
+        )}&page=1&limit=${perPage}`,
+        { headers, signal }
+      );
+      if (res.status === 401) {
+        router.replace("/login");
+        return [];
+      }
+      if (res.status !== 404) {
+        activeSlug = slug;
+        bsEndpointRef.current = slug;
+        firstRes = res;
+        break;
+      }
+    }
+
+    if (!firstRes || !firstRes.ok) return [];
+
+    const firstJson = await firstRes.json().catch(() => null);
+    const firstList: BarangBs[] = Array.isArray(firstJson)
+      ? firstJson
+      : Array.isArray(firstJson?.data)
+      ? firstJson.data
+      : [];
+
+    const totalPages = Math.min(
+      Number(
+        firstJson?.pagination?.total_pages ??
+          firstJson?.meta?.last_page ??
+          firstJson?.last_page ??
+          1
+      ) || 1,
+      5
+    );
+
+    if (totalPages <= 1) {
+      return firstList;
+    }
+
+    const pageNumbers = Array.from(
+      { length: totalPages - 1 },
+      (_, idx) => idx + 2
+    );
+
+    const restPages = await Promise.all(
+      pageNumbers.map(async (page) => {
+        try {
+          const res = await fetch(
+            `${apiUrl}/${activeSlug}?search=${encodeURIComponent(
+              keyword
+            )}&page=${page}&limit=${perPage}`,
+            { headers, signal }
+          );
+          if (!res.ok) return [];
+          const json = await res.json().catch(() => null);
+          return Array.isArray(json)
+            ? json
+            : Array.isArray(json?.data)
+            ? json.data
+            : [];
+        } catch {
+          return [];
+        }
+      })
+    );
+
+    const combined = [...firstList, ...restPages.flat()];
+    const seen = new Set<string>();
+    return combined.filter((b) => {
+      const key = getBsCode(b);
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+
+  const handleQuickSearchChange = (keyword: string) => {
+    setQuickKeyword(keyword);
+    const trimmed = keyword.trim();
+
+    if (quickSearchTimerRef.current) clearTimeout(quickSearchTimerRef.current);
+    quickAbortRef.current?.abort();
+
+    if (!trimmed) {
+      setQuickResults([]);
+      setShowQuickDropdown(false);
+      setQuickSearching(false);
+      return;
+    }
+
+    const localMatch = quickResults.find(
+      (b) =>
+        b.barcode?.toLowerCase() === trimmed.toLowerCase() ||
+        getBsCode(b).toLowerCase() === trimmed.toLowerCase()
+    );
+    if (localMatch) {
+      addItemToList(localMatch);
+      return;
+    }
+
+    setQuickSearching(true);
+    setShowQuickDropdown(true);
+
+    quickSearchTimerRef.current = setTimeout(async () => {
+      const controller = new AbortController();
+      quickAbortRef.current = controller;
+      try {
+        const list = await searchBarangBs(trimmed, controller.signal);
+        if (controller.signal.aborted) return;
+        setQuickResults(list);
+
+        const exact = list.find(
+          (b) =>
+            b.barcode?.toLowerCase() === trimmed.toLowerCase() ||
+            getBsCode(b).toLowerCase() === trimmed.toLowerCase()
+        );
+        if (exact) addItemToList(exact);
+      } catch (err: any) {
+        if (err?.name !== "AbortError") console.error(err);
+      } finally {
+        if (!controller.signal.aborted) setQuickSearching(false);
+      }
+    }, 180);
+  };
+
+  const handleQuickSearchKeyDown = async (
+    e: React.KeyboardEvent<HTMLInputElement>
+  ) => {
+    const total = quickResults.length;
+    if (showQuickDropdown && total > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setQuickHighlight((prev) => Math.min(total - 1, prev + 1));
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setQuickHighlight((prev) => Math.max(0, prev - 1));
+        return;
+      }
+      if (e.key === "PageDown") {
+        e.preventDefault();
+        setQuickHighlight((prev) =>
+          Math.min(total - 1, prev + QUICK_PAGE_STEP)
+        );
+        return;
+      }
+      if (e.key === "PageUp") {
+        e.preventDefault();
+        setQuickHighlight((prev) => Math.max(0, prev - QUICK_PAGE_STEP));
+        return;
+      }
+      if (e.key === "Home") {
+        e.preventDefault();
+        setQuickHighlight(0);
+        return;
+      }
+      if (e.key === "End") {
+        e.preventDefault();
+        setQuickHighlight(total - 1);
+        return;
+      }
+    }
+
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setShowQuickDropdown(false);
+      return;
+    }
+
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const kw = quickKeyword.trim();
+      if (!kw) return;
+      if (showQuickDropdown && quickResults[quickHighlight]) {
+        addItemToList(quickResults[quickHighlight]);
+        return;
+      }
+      const list = await searchBarangBs(kw);
+      if (list.length > 0) addItemToList(list[0]);
+      else {
+        setSaveFeedbackModal({
+          type: "warning",
+          title: "Barang Tidak Ditemukan",
+          message: `Barang BS "${kw}" tidak ditemukan.`,
+        });
+      }
+    }
+  };
+
+  const startCamera = () => {
+    setCameraError("");
+    setShowCameraModal(true);
+    if (!(window as any).Html5Qrcode) {
+      const script = document.createElement("script");
+      script.src = "https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js";
+      script.async = true;
+      script.onload = () => initScanner();
+      script.onerror = () =>
+        setCameraError("Gagal memuat modul kamera scanner.");
+      document.body.appendChild(script);
+    } else {
+      setTimeout(() => initScanner(), 100);
+    }
+  };
+
+  const initScanner = () => {
+    const Html5Qrcode = (window as any).Html5Qrcode;
+    if (!Html5Qrcode) return;
+    try {
+      const html5QrCode = new Html5Qrcode("camera-reader-bs");
+      html5QrCodeRef.current = html5QrCode;
+      html5QrCode
+        .start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 250, height: 160 } },
+          (decodedText: string) => {
+            playBeep();
+            stopCamera();
+            handleQuickSearchChange(decodedText);
+          },
+          () => {}
+        )
+        .catch(() =>
+          setCameraError("Izin kamera ditolak atau kamera tidak ditemukan.")
+        );
+    } catch {}
+  };
+
+  const stopCamera = () => {
+    if (html5QrCodeRef.current) {
+      try {
+        html5QrCodeRef.current
+          .stop()
+          .then(() => {
+            html5QrCodeRef.current?.clear();
+            html5QrCodeRef.current = null;
+            setShowCameraModal(false);
+          })
+          .catch(() => setShowCameraModal(false));
+      } catch {
+        setShowCameraModal(false);
+      }
+    } else {
+      setShowCameraModal(false);
+    }
+  };
+
+  const handleQtyChange = (index: number, val: string) => {
+    const cleaned = val.replace(/\D/g, "");
+    if (cleaned.length > 4) return;
+    const qty = cleaned === "" ? 0 : parseInt(cleaned, 10);
+    setItems((prev) => {
+      const updated = [...prev];
+      const item = updated[index];
+      updated[index] = { ...item, qty, sub_total: item.hpp * qty };
+      return updated;
+    });
+  };
+
+  const handleQtyAdjust = (index: number, delta: number) => {
+    setItems((prev) => {
+      const updated = [...prev];
+      const item = updated[index];
+      const newQty = Math.max(0, Math.min(9999, (item.qty || 0) + delta));
+      updated[index] = { ...item, qty: newQty, sub_total: item.hpp * newQty };
+      return updated;
+    });
+  };
+
+  const handleClearCurrentRow = () => {
+    if (selectedItemIndex === null) return;
+    setItems((prev) =>
+      prev
+        .filter((_, idx) => idx !== selectedItemIndex)
+        .map((it, idx) => ({ ...it, no_urut: idx + 1 }))
+    );
+    setShowActionModal(false);
+    setSelectedItemIndex(null);
+    focusQuickInput(true);
+  };
+
+  const grandTotal = items.reduce((acc, curr) => acc + curr.sub_total, 0);
+  const totalQty = items.reduce((acc, item) => acc + (item.qty || 0), 0);
+
+  const handleRequestSimpan = () => {
+    if (loading) return;
+    if (!noBuku.trim()) {
+      setSaveFeedbackModal({
+        type: "warning",
+        title: "Nomor Buku Kosong",
+        message: "Nomor Buku SO BS wajib diisi!",
+      });
+      return;
+    }
+    if (!penulis.trim() || !penghitung.trim() || !pengawas.trim()) {
+      setSaveFeedbackModal({
+        type: "warning",
+        title: "Data Petugas Belum Lengkap",
+        message: "Penulis, Penghitung, dan Pengawas wajib diisi.",
+      });
+      return;
+    }
+    if (items.length === 0) {
+      setSaveFeedbackModal({
+        type: "warning",
+        title: "Daftar Kosong",
+        message: "Belum ada item BS yang diinput pada tabel.",
+      });
+      return;
+    }
+    setShowSaveConfirmModal(true);
+  };
+
+  const executeSimpan = async () => {
+    setShowSaveConfirmModal(false);
+    setLoading(true);
+    const cleanNoBuku = (
+      formMode === "edit" && editingNoBuku ? editingNoBuku : noBuku
+    )
+      .trim()
+      .toUpperCase();
+
+    try {
+      const masterPayload = {
+        no_buku: cleanNoBuku,
+        tgl: tanggal,
+        Penulis: penulis.trim().toUpperCase(),
+        Penghitung: penghitung.trim().toUpperCase(),
+        Pengawas: pengawas.trim().toUpperCase(),
+        UserID: currentUserId,
+        Ket: catatan || "-",
+        Jenis: "BS",
+        status: "BELUM GABUNG",
+      };
+
+      const masterUrl =
+        formMode === "edit" && editingNoBuku
+          ? `${MASTER_ENDPOINT}/${encodeURIComponent(editingNoBuku)}`
+          : MASTER_ENDPOINT;
+      const masterRes = await fetch(masterUrl, {
+        method: formMode === "edit" ? "PUT" : "POST",
+        headers: getHeaders(),
+        body: JSON.stringify(masterPayload),
+      });
+      const masterJson = await masterRes.json().catch(() => null);
+      if (!masterRes.ok || masterJson?.status === false) {
+        throw new Error(
+          masterJson?.message || "Gagal menyimpan Master SO BS."
+        );
+      }
+
+      if (formMode === "edit" && editingNoBuku) {
+        await fetch(`${DETAIL_ENDPOINT}/${encodeURIComponent(editingNoBuku)}`, {
+          method: "DELETE",
+          headers: getHeaders(),
+        });
+      }
+
+      const detailPayload = items.map((it, idx) => ({
+        no_buku: cleanNoBuku,
+        no_urut: idx + 1,
+        kd_bs: it.kd_bs,
+        nama_br: it.nama_br,
+        satuan: it.satuan,
+        hpp: it.hpp,
+        qty: it.qty,
+        sub_total: it.sub_total,
+      }));
+
+      const detailRes = await fetch(DETAIL_ENDPOINT, {
+        method: "POST",
+        headers: getHeaders(),
+        body: JSON.stringify(detailPayload),
+      });
+      const detailJson = await detailRes.json().catch(() => null);
+      if (!detailRes.ok || detailJson?.status === false) {
+        throw new Error(
+          detailJson?.message || "Gagal menyimpan Detail SO BS."
+        );
+      }
+
+      localStorage.removeItem(DRAFT_KEY);
+      const savedCount = items.length;
+      const savedQty = totalQty;
+      setFormMode("create");
+      setEditingNoBuku(null);
+      setNoBuku("");
+      setCatatan("-");
+      setItems([]);
+
+      setSaveFeedbackModal({
+        type: "success",
+        title: "SO BS Tersimpan",
+        message: `Data SO BS "${cleanNoBuku}" (${savedCount} item, ${formatAngka(
+          savedQty
+        )} qty) berhasil disimpan.`,
+      });
+    } catch (err: any) {
+      setSaveFeedbackModal({
+        type: "error",
+        title: "Gagal Menyimpan",
+        message: err?.message || "Terjadi kesalahan koneksi ke server.",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDownloadPdf = () => {
+    if (items.length === 0) {
+      setSaveFeedbackModal({
+        type: "warning",
+        title: "Belum Ada Data",
+        message: "Belum ada item BS untuk diunduh sebagai PDF.",
+      });
+      return;
+    }
+    window.print();
+  };
+
+  if (!isMounted || !authChecked) {
+    return (
+      <Layout>
+        <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">
+          Memeriksa hak akses...
+        </div>
+      </Layout>
+    );
+  }
+
+  const currentSelectedItem =
+    selectedItemIndex !== null ? items[selectedItemIndex] : null;
+  const isEditMode = formMode === "edit" && editingNoBuku !== null;
+
+  return (
+    <Layout>
+      <Head>
+        <title>Proses Stok Opname BS - Naripo</title>
+      </Head>
+
+      {/* BACKGROUND DIBEDAKAN: NUANSA AMBER / ORANYE HANGAT */}
+      <div className="no-print max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-6 pb-24 lg:pb-8 bg-amber-50/80 text-slate-800 rounded-2xl shadow-sm border border-amber-200">
+        {/* Header Card */}
+        <div className="bg-white border border-amber-200 rounded-xl p-3 sm:p-4 mb-2.5 sm:mb-4 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 sm:p-2.5 rounded-lg text-white shadow-sm shrink-0 bg-gradient-to-tr from-amber-600 to-orange-500">
+                <FiBox className="w-5 h-5 sm:w-6 sm:h-6" />
+              </div>
+              <div>
+                <h1 className="text-base sm:text-xl font-bold tracking-wide text-slate-900 leading-tight">
+                  {isEditMode
+                    ? `Edit SO BS (${editingNoBuku})`
+                    : "Proses Stok Opname BS"}
+                </h1>
+                <p className="text-[11px] sm:text-xs font-semibold tracking-wider text-amber-700">
+                  -BARANG RUSAK (BS){isEditMode ? " • MODE EDIT" : ""}-
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/opname/halamanopname"
+                className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 px-3 py-1.5 rounded-lg transition"
+              >
+                <FiClipboard className="w-3.5 h-3.5" />
+                Stok Opname
+              </Link>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setBookSearch("");
+                  setShowBooksModal(true);
+                  loadSavedBooks("");
+                }}
+                className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-3 py-1.5 rounded-lg transition"
+              >
+                <FiFolder className="w-3.5 h-3.5" />
+                Daftar Buku SO BS
+              </button>
+
+              {isEditMode ? (
+                <button
+                  type="button"
+                  onClick={handleCancelEdit}
+                  className="inline-flex items-center gap-1 text-[10px] sm:text-xs text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2.5 py-1 rounded-full font-semibold"
+                >
+                  <FiX className="w-3 h-3" /> Batal Edit
+                </button>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-[10px] sm:text-xs text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full font-semibold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+                  Draft SO BS Tersimpan Otomatis
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Sticky Form Header + Scan Barcode */}
+        <div className="sticky top-14 sm:top-16 z-30 bg-amber-50/95 backdrop-blur-xs pt-1 pb-2 -mx-2 px-2 sm:-mx-4 sm:px-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 sm:gap-5 bg-white p-2.5 sm:p-4 rounded-xl border border-amber-200 mb-2 sm:mb-3 shadow-xs">
+            <div className="space-y-1.5 sm:space-y-3">
+              <div className="flex items-center gap-2 sm:gap-4">
+                <label className="w-20 sm:w-28 font-semibold text-[11px] sm:text-sm text-slate-600 shrink-0">
+                  No Buku :
+                </label>
+                <input
+                  type="text"
+                  value={noBuku}
+                  readOnly={isEditMode}
+                  onChange={(e) => !isEditMode && setNoBuku(e.target.value)}
+                  placeholder="BK BS 01..."
+                  className={`flex-1 uppercase border rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none font-semibold ${
+                    isEditMode
+                      ? "bg-amber-50 border-amber-300 text-amber-950"
+                      : "bg-slate-50 border-slate-300 focus:border-amber-500 focus:bg-white text-slate-900"
+                  }`}
+                />
+              </div>
+
+              <div className="flex items-center gap-2 sm:gap-4">
+                <label className="w-20 sm:w-28 font-semibold text-[11px] sm:text-sm text-slate-600 shrink-0">
+                  Tanggal :
+                </label>
+                <input
+                  type="date"
+                  value={tanggal}
+                  onChange={(e) => setTanggal(e.target.value)}
+                  className="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 sm:gap-4">
+                <label className="w-20 sm:w-28 font-semibold text-[11px] sm:text-sm text-slate-600 shrink-0">
+                  Penulis :
+                </label>
+                <input
+                  type="text"
+                  value={penulis}
+                  onChange={(e) => setPenulis(e.target.value)}
+                  placeholder="NAMA PENULIS..."
+                  className="flex-1 uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900 font-medium"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5 sm:space-y-3">
+              <div className="flex items-center gap-2 sm:gap-4">
+                <label className="w-20 sm:w-28 font-semibold text-[11px] sm:text-sm text-slate-600 shrink-0">
+                  Penghitung :
+                </label>
+                <input
+                  type="text"
+                  value={penghitung}
+                  onChange={(e) => setPenghitung(e.target.value)}
+                  placeholder="NAMA PENGHITUNG..."
+                  className="flex-1 uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900 font-medium"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 sm:gap-4">
+                <label className="w-20 sm:w-28 font-semibold text-[11px] sm:text-sm text-slate-600 shrink-0">
+                  Pengawas :
+                </label>
+                <input
+                  type="text"
+                  value={pengawas}
+                  onChange={(e) => setPengawas(e.target.value)}
+                  placeholder="NAMA PENGAWAS..."
+                  className="flex-1 uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-amber-500 focus:bg-white text-slate-900 font-medium"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Scan Barcode BS */}
+          <div className="relative bg-white p-2 sm:p-3 rounded-xl border border-amber-300 shadow-sm">
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <FiSearch className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={quickInputRef}
+                  type="text"
+                  enterKeyHint="search"
+                  value={quickKeyword}
+                  onChange={(e) => handleQuickSearchChange(e.target.value)}
+                  onKeyDown={handleQuickSearchKeyDown}
+                  placeholder="Scan Barcode / Ketik Nama Barang BS (↑↓ / PgUp PgDn)"
+                  className="w-full bg-slate-50 border-2 border-amber-500 rounded-lg pl-8 sm:pl-9 pr-8 py-1.5 sm:py-2 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-amber-600"
+                />
+                {quickKeyword && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuickKeyword("");
+                      setQuickResults([]);
+                      setShowQuickDropdown(false);
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  >
+                    <FiX className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={startCamera}
+                className="bg-gradient-to-r from-amber-600 to-orange-500 hover:from-amber-700 hover:to-orange-600 text-white px-3 py-1.5 sm:py-2 rounded-lg font-bold flex items-center gap-1.5 shadow-xs active:scale-95 transition shrink-0 text-xs sm:text-sm"
+              >
+                <FiCamera className="w-4 h-4 sm:w-5 sm:h-5" />
+                <span className="hidden sm:inline">Kamera</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Info Jumlah */}
+        <div className="flex items-center justify-between text-[11px] sm:text-xs text-slate-700 px-1 mb-2">
+          <span className="font-semibold">
+            Daftar Barang BS Dihitung
+            {isEditMode ? ` (Edit ${editingNoBuku})` : ""}
+          </span>
+          <span className="font-bold text-amber-800">
+            {items.length} Item ({formatAngka(totalQty)} Qty)
+          </span>
+        </div>
+
+        {/* Tampilan HP */}
+        <div className="md:hidden space-y-2 mb-4">
+          {items.length === 0 ? (
+            <div className="rounded-xl border border-amber-200 bg-white p-5 text-center text-xs text-slate-500">
+              Belum ada barang BS. Scan barcode atau ketik nama/kode di atas.
+            </div>
+          ) : (
+            items.map((item, idx) => (
+              <div
+                key={`m-${item.kd_bs}-${idx}`}
+                onClick={() => {
+                  setSelectedItemIndex(idx);
+                  setShowActionModal(true);
+                }}
+                className="rounded-xl border border-amber-200 bg-white p-2.5 space-y-2 shadow-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[10px] font-mono">
+                      <span className="font-bold text-amber-700">
+                        #{idx + 1}
+                      </span>
+                      <span className="text-blue-700 font-semibold">
+                        {item.kd_bs}
+                      </span>
+                      <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-800 border border-amber-200">
+                        {item.satuan}
+                      </span>
+                    </div>
+                    <p className="text-xs font-semibold text-slate-900 mt-0.5 break-words">
+                      {item.nama_br}
+                    </p>
+                  </div>
+                  <FiEdit2 className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                  <div className="text-[11px]">
+                    <span className="text-slate-400 block text-[9px]">HPP</span>
+                    <span className="font-mono font-bold text-orange-700">
+                      {formatAngka(item.hpp)}
+                    </span>
+                  </div>
+
+                  <div
+                    className="flex items-center gap-1"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleQtyAdjust(idx, -1)}
+                      className="bg-amber-50 text-amber-800 border border-amber-300 rounded w-6 h-7 flex items-center justify-center"
+                    >
+                      <FiMinus className="w-3 h-3" />
+                    </button>
+                    <input
+                      ref={(el) => {
+                        mobileQtyInputRefs.current[idx] = el;
+                      }}
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={item.qty}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => handleQtyChange(idx, e.target.value)}
+                      className="w-11 h-7 bg-white text-center text-slate-900 rounded border border-amber-400 font-mono text-xs font-bold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleQtyAdjust(idx, 1)}
+                      className="bg-amber-50 text-amber-800 border border-amber-300 rounded w-6 h-7 flex items-center justify-center"
+                    >
+                      <FiPlus className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  <div className="text-right text-[11px]">
+                    <span className="text-slate-400 block text-[9px]">
+                      SUB TOTAL
+                    </span>
+                    <span className="font-mono font-bold text-emerald-700">
+                      {formatAngka(item.sub_total)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Tampilan Tablet & PC */}
+        <div
+          ref={tableContainerRef}
+          className="hidden md:block overflow-x-auto border border-amber-200 bg-white rounded-xl mb-4 max-h-[550px] overflow-y-auto shadow-xs"
+        >
+          <table className="w-full text-left border-collapse text-xs md:text-sm">
+            <thead className="sticky top-0 z-10">
+              <tr className="bg-amber-100/80 text-slate-800">
+                <th className="p-2.5 border-b border-r border-amber-200 w-14 text-center">
+                  NO
+                </th>
+                <th className="p-2.5 border-b border-r border-amber-200 w-28">
+                  KODE BS
+                </th>
+                <th className="p-2.5 border-b border-r border-amber-200">
+                  NAMA BARANG BS
+                </th>
+                <th className="p-2.5 border-b border-r border-amber-200 w-16 text-center">
+                  SAT
+                </th>
+                <th className="p-2.5 border-b border-r border-amber-200 w-28 text-right">
+                  HPP
+                </th>
+                <th className="p-2.5 border-b border-r border-amber-200 w-32 text-center">
+                  QTY
+                </th>
+                <th className="p-2.5 border-b border-amber-200 w-28 text-right">
+                  SUB TOTAL
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="p-6 text-center text-slate-500 text-xs md:text-sm"
+                  >
+                    Belum ada barang BS. Scan barcode atau ketik nama/kode di atas.
+                  </td>
+                </tr>
+              ) : (
+                items.map((item, idx) => (
+                  <tr
+                    key={`${item.kd_bs}-${idx}`}
+                    onClick={() => {
+                      setSelectedItemIndex(idx);
+                      setShowActionModal(true);
+                    }}
+                    className="hover:bg-amber-50/70 cursor-pointer border-b border-slate-100"
+                  >
+                    <td className="p-2 border-r border-slate-100 text-center font-bold text-amber-700">
+                      {idx + 1}
+                    </td>
+                    <td className="p-2 border-r border-slate-100 font-mono font-medium text-blue-700">
+                      {item.kd_bs}
+                    </td>
+                    <td className="p-2 border-r border-slate-100 font-medium text-slate-900">
+                      {item.nama_br}
+                    </td>
+                    <td className="p-2 border-r border-slate-100 text-center text-slate-600">
+                      {item.satuan}
+                    </td>
+                    <td className="p-2 border-r border-slate-100 text-right font-mono text-orange-700">
+                      {formatAngka(item.hpp)}
+                    </td>
+                    <td
+                      className="p-1.5 border-r border-slate-100 text-center"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex items-center justify-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => handleQtyAdjust(idx, -1)}
+                          className="bg-amber-50 text-amber-800 border border-amber-300 rounded w-6 h-7 flex items-center justify-center"
+                        >
+                          <FiMinus className="w-3 h-3" />
+                        </button>
+                        <input
+                          ref={(el) => {
+                            desktopQtyInputRefs.current[idx] = el;
+                          }}
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={4}
+                          value={item.qty}
+                          onFocus={(e) => e.target.select()}
+                          onChange={(e) => handleQtyChange(idx, e.target.value)}
+                          className="w-12 bg-white text-center text-slate-900 py-0.5 rounded border border-amber-400 font-mono text-sm font-bold"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleQtyAdjust(idx, 1)}
+                          className="bg-amber-50 text-amber-800 border border-amber-300 rounded w-6 h-7 flex items-center justify-center"
+                        >
+                          <FiPlus className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </td>
+                    <td className="p-2 text-right font-mono font-bold text-emerald-700">
+                      {formatAngka(item.sub_total)}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Catatan & Grand Total */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-6 items-center mb-5">
+          <div className="lg:col-span-2 space-y-1">
+            <label className="text-xs sm:text-sm font-semibold text-slate-700">
+              Catatan :
+            </label>
+            <input
+              type="text"
+              value={catatan}
+              onChange={(e) => setCatatan(e.target.value)}
+              className="w-full bg-white border border-amber-300 rounded-lg px-3 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-amber-600 text-slate-900"
+            />
+          </div>
+          <div className="bg-white border-2 border-amber-300 p-2.5 sm:p-4 rounded-xl text-right shadow-xs">
+            <span className="text-[10px] sm:text-xs text-slate-500 font-bold block mb-0.5">
+              {items.length} ITEM ({formatAngka(totalQty)} QTY) • GRAND TOTAL (Rp) :
+            </span>
+            <span className="text-xl sm:text-3xl font-extrabold text-amber-700 font-mono">
+              {formatAngka(grandTotal)}
+            </span>
+          </div>
+        </div>
+
+        {/* Tombol Simpan & PDF */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3">
+          <button
+            type="button"
+            onClick={handleRequestSimpan}
+            disabled={loading}
+            className="w-full sm:w-auto bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white px-6 py-2.5 rounded-lg font-bold flex items-center justify-center gap-2 shadow-xs transition text-sm sm:text-base"
+          >
+            <FiSave className="w-4 h-4 sm:w-5 sm:h-5" />
+            {loading
+              ? "Menyimpan..."
+              : isEditMode
+              ? "Simpan Perubahan SO BS"
+              : "Simpan SO BS"}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadPdf}
+            disabled={items.length === 0}
+            className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white px-5 py-2.5 rounded-lg font-bold flex items-center justify-center gap-2 shadow-xs transition text-sm sm:text-base"
+          >
+            <FiDownload className="w-4 h-4 sm:w-5 sm:h-5" />
+            Download PDF
+          </button>
+        </div>
+
+        {/* MODAL PENCARIAN BARANG BS MELAYANG FULL (HP / TAB / PC) */}
+        {showQuickDropdown && (
+          <div
+            onClick={() => setShowQuickDropdown(false)}
+            className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-[80] flex items-center justify-center p-2 sm:p-4 md:p-6"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-4xl h-[92dvh] sm:h-[86vh] bg-white border border-amber-200 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+            >
+              {/* Header Modal Pencarian BS */}
+              <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 bg-amber-600 text-white flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FiSearch className="w-4 h-4 sm:w-5 sm:h-5 text-amber-100 shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-sm sm:text-base leading-tight truncate">
+                      Cari Barang SO BS
+                    </h3>
+                    <p className="text-[11px] text-amber-100">
+                      {quickSearching
+                        ? "Sedang mencari data BS..."
+                        : `Ditemukan ${quickResults.length} barang BS`}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickDropdown(false)}
+                  className="text-white/85 hover:text-white bg-white/10 hover:bg-white/20 p-1.5 rounded-lg transition shrink-0"
+                  title="Tutup Pencarian"
+                >
+                  <FiX className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Input Pencarian di dalam Modal */}
+              <div className="p-2.5 sm:p-3 bg-amber-50/60 border-b border-amber-200 shrink-0">
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <FiSearch className="w-4 h-4 text-amber-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      ref={modalQuickInputRef}
+                      type="text"
+                      enterKeyHint="search"
+                      value={quickKeyword}
+                      onChange={(e) => handleQuickSearchChange(e.target.value)}
+                      onKeyDown={handleQuickSearchKeyDown}
+                      placeholder="Ketik nama BS, kode BS, atau merk..."
+                      className="w-full bg-white border-2 border-amber-500 rounded-xl pl-9 pr-9 py-2 sm:py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-amber-600 focus:ring-2 focus:ring-amber-500/20"
+                    />
+                    {quickKeyword && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickKeyword("");
+                          setQuickResults([]);
+                          modalQuickInputRef.current?.focus();
+                        }}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
+                        title="Hapus kata kunci"
+                      >
+                        <FiX className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowQuickDropdown(false);
+                      startCamera();
+                    }}
+                    className="bg-gradient-to-r from-amber-600 to-orange-500 hover:from-amber-700 hover:to-orange-600 text-white px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl font-bold flex items-center gap-1.5 shadow-xs active:scale-95 transition shrink-0 text-xs sm:text-sm"
+                    title="Buka Kamera Barcode Scanner"
+                  >
+                    <FiCamera className="w-4 h-4 sm:w-5 sm:h-5" />
+                    <span className="hidden sm:inline">Kamera</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Daftar Hasil Pencarian (Scrollable Penuh) */}
+              <div className="flex-1 overflow-y-auto p-2.5 sm:p-3 space-y-1.5 bg-white">
+                {quickSearching ? (
+                  <div className="py-12 text-center text-slate-500 text-xs sm:text-sm">
+                    Mencari barang BS...
+                  </div>
+                ) : quickResults.length === 0 ? (
+                  <div className="py-12 text-center text-slate-500 text-xs sm:text-sm">
+                    Barang BS tidak ditemukan. Coba kata kunci lain.
+                  </div>
+                ) : (
+                  quickResults.map((b, idx) => {
+                    const isHighlighted = idx === quickHighlight;
+                    return (
+                      <div
+                        key={`${getBsCode(b)}-${idx}`}
+                        ref={(el) => {
+                          quickOptionRefs.current[idx] = el;
+                        }}
+                        onMouseEnter={() => setQuickHighlight(idx)}
+                        onClick={() => addItemToList(b)}
+                        className={`p-2.5 sm:p-3 rounded-xl cursor-pointer flex justify-between items-center gap-3 transition border ${
+                          isHighlighted
+                            ? "bg-amber-50 border-amber-500 ring-1 ring-amber-500"
+                            : "bg-slate-50/80 hover:bg-amber-50/60 border-slate-200 hover:border-amber-300"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-mono text-amber-700 text-xs flex flex-wrap items-center gap-1.5 mb-0.5">
+                            <span className="font-bold">{getBsCode(b)}</span>
+                            {b.merk && (
+                              <span className="text-[10px] text-amber-800 bg-amber-100/80 px-1.5 py-0.5 rounded border border-amber-200 font-sans font-semibold">
+                                {b.merk}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-slate-900 font-semibold text-xs sm:text-sm break-words">
+                            {getBsName(b)}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-[10px] sm:text-xs text-slate-500">
+                            Sat:{" "}
+                            <span className="font-semibold">
+                              {b.satuan || "PCS"}
+                            </span>
+                          </div>
+                          <div className="text-orange-700 font-mono text-xs sm:text-sm font-bold">
+                            {formatAngka(getBsHpp(b))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Footer Modal Pencarian */}
+              <div className="px-3 py-2.5 bg-amber-50/60 border-t border-amber-200 flex items-center justify-between gap-2 shrink-0">
+                <span className="text-[11px] text-slate-600 hidden sm:inline">
+                  Gunakan ↑↓ / PgUp PgDn • Enter untuk pilih • Esc untuk tutup
+                </span>
+                <span className="text-[11px] text-slate-600 sm:hidden">
+                  Ketuk barang BS untuk pilih
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickDropdown(false)}
+                  className="bg-slate-200 hover:bg-slate-300 text-slate-800 px-5 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition active:scale-95"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Daftar Buku SO BS */}
+        {showBooksModal && (
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[65] p-3">
+            <div className="bg-white border border-slate-200 w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[85vh]">
+              <div className="p-3.5 bg-amber-600 text-white flex items-center justify-between">
+                <h3 className="font-bold text-sm sm:text-base">
+                  Daftar Buku SO BS Tersimpan
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowBooksModal(false)}
+                  className="p-1"
+                >
+                  <FiX className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-3 border-b border-slate-200 bg-slate-50 flex gap-2">
+                <input
+                  type="text"
+                  value={bookSearch}
+                  onChange={(e) => setBookSearch(e.target.value)}
+                  placeholder="Cari No Buku, Penulis, Penghitung..."
+                  className="flex-1 bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => loadSavedBooks(bookSearch)}
+                  className="bg-amber-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold"
+                >
+                  Cari
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBookSearch("");
+                    loadSavedBooks("");
+                  }}
+                  className="border border-slate-300 bg-white px-2.5 py-1.5 rounded-lg"
+                >
+                  <FiRefreshCw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                {loadingBooks ? (
+                  <p className="py-8 text-center text-xs text-slate-500">
+                    Memuat daftar buku...
+                  </p>
+                ) : bookList.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-slate-500">
+                    Belum ada buku SO BS tersimpan.
+                  </p>
+                ) : (
+                  bookList.map((b) => (
+                    <button
+                      key={b.no_buku}
+                      type="button"
+                      onClick={() => handleSelectBookToEdit(b)}
+                      className="w-full text-left bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-400 rounded-xl p-3 flex items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="font-mono font-bold text-sm text-amber-800">
+                          {b.no_buku}
+                        </p>
+                        <p className="text-[11px] text-slate-600">
+                          Penulis: {b.Penulis || "-"} • Hitung:{" "}
+                          {b.Penghitung || "-"}
+                        </p>
+                      </div>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                        {b.status || "PROSES"}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Konfirmasi Simpan */}
+        {showSaveConfirmModal && (
+          <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center z-[70] p-4">
+            <div className="bg-white w-full max-w-md rounded-2xl overflow-hidden shadow-2xl">
+              <div className="p-4 bg-amber-600 text-white flex justify-between items-center">
+                <h3 className="font-bold text-sm sm:text-base">
+                  Konfirmasi Simpan SO BS
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowSaveConfirmModal(false)}
+                >
+                  <FiX className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-4 space-y-2 text-xs sm:text-sm">
+                <p>
+                  Simpan data SO BS No. Buku{" "}
+                  <strong className="font-mono">
+                    {noBuku.trim().toUpperCase()}
+                  </strong>{" "}
+                  ({items.length} item, {formatAngka(totalQty)} qty)?
+                </p>
+                <p className="font-bold text-amber-700 font-mono">
+                  Grand Total: Rp {formatAngka(grandTotal)}
+                </p>
+              </div>
+              <div className="p-3 bg-slate-50 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSaveConfirmModal(false)}
+                  className="flex-1 bg-white border border-slate-300 py-2 rounded-xl text-xs font-bold"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={executeSimpan}
+                  className="flex-1 bg-amber-600 text-white py-2 rounded-xl text-xs font-bold"
+                >
+                  OK, Simpan
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Feedback */}
+        {saveFeedbackModal && (
+          <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center z-[75] p-4">
+            <div className="bg-white w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl">
+              <div
+                className={`p-4 flex items-center gap-2 text-white ${
+                  saveFeedbackModal.type === "success"
+                    ? "bg-emerald-600"
+                    : saveFeedbackModal.type === "warning"
+                    ? "bg-amber-500"
+                    : "bg-red-600"
+                }`}
+              >
+                {saveFeedbackModal.type === "success" ? (
+                  <FiCheckCircle className="w-5 h-5" />
+                ) : (
+                  <FiAlertTriangle className="w-5 h-5" />
+                )}
+                <h3 className="font-bold text-sm">
+                  {saveFeedbackModal.title}
+                </h3>
+              </div>
+              <div className="p-4 text-xs sm:text-sm text-slate-700">
+                {saveFeedbackModal.message}
+              </div>
+              <div className="p-3 bg-slate-50 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSaveFeedbackModal(null)}
+                  className="px-5 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold"
+                >
+                  OK
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Kamera */}
+        {showCameraModal && (
+          <div className="fixed inset-0 bg-slate-900/75 flex items-center justify-center z-[60] p-4">
+            <div className="bg-white w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl">
+              <div className="p-3 bg-amber-600 text-white flex items-center justify-between">
+                <span className="font-bold text-sm">Scan Barcode BS</span>
+                <button type="button" onClick={stopCamera}>
+                  <FiX className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-4">
+                {cameraError ? (
+                  <p className="text-red-600 text-xs text-center py-6">
+                    {cameraError}
+                  </p>
+                ) : (
+                  <div
+                    id="camera-reader-bs"
+                    className="w-full h-64 bg-slate-900 rounded-xl overflow-hidden"
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal Edit / Hapus Baris */}
+        {showActionModal && currentSelectedItem && selectedItemIndex !== null && (
+          <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center z-50 p-4">
+            <div className="bg-white w-full max-w-md rounded-2xl overflow-hidden shadow-2xl">
+              <div className="p-4 bg-amber-50 border-b border-amber-200 flex justify-between items-center">
+                <h3 className="font-bold text-sm text-slate-900">
+                  Edit / Hapus Item BS
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowActionModal(false)}
+                >
+                  <FiX className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-4 space-y-3">
+                <p className="text-xs font-mono font-bold text-blue-700">
+                  {currentSelectedItem.kd_bs} • {currentSelectedItem.satuan}
+                </p>
+                <p className="text-sm font-semibold text-slate-900">
+                  {currentSelectedItem.nama_br}
+                </p>
+                <div className="flex items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => handleQtyAdjust(selectedItemIndex, -1)}
+                    className="w-10 h-10 border border-amber-300 rounded-xl flex items-center justify-center"
+                  >
+                    <FiMinus />
+                  </button>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={currentSelectedItem.qty}
+                    onChange={(e) =>
+                      handleQtyChange(selectedItemIndex, e.target.value)
+                    }
+                    className="w-20 h-10 text-center border-2 border-amber-400 rounded-xl font-mono font-bold text-lg"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleQtyAdjust(selectedItemIndex, 1)}
+                    className="w-10 h-10 border border-amber-300 rounded-xl flex items-center justify-center"
+                  >
+                    <FiPlus />
+                  </button>
+                </div>
+              </div>
+              <div className="p-4 bg-slate-50 flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleClearCurrentRow}
+                  className="flex-1 bg-red-50 text-red-700 border border-red-200 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1"
+                >
+                  <FiTrash2 className="w-4 h-4" /> Hapus Baris
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowActionModal(false);
+                    focusQuickInput(true);
+                  }}
+                  className="flex-1 bg-amber-600 text-white py-2 rounded-xl text-xs font-bold"
+                >
+                  Selesai
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Print A4 */}
+      <div className="hidden print:block bg-white text-black p-2 text-xs">
+        <div className="border-b-2 border-black pb-2 mb-3 flex justify-between">
+          <div>
+            <h1 className="text-base font-bold uppercase">
+              KOPERASI NIAGA ABADI RIDHOTULLAH
+            </h1>
+            <p className="text-xs font-semibold">
+              LAPORAN STOK OPNAME BARANG RUSAK (SO BS)
+            </p>
+          </div>
+          <div className="text-right text-[11px]">
+            <div>No Buku: {noBuku.trim().toUpperCase() || "-"}</div>
+            <div>Tanggal: {formatShortDate(tanggal)}</div>
+          </div>
+        </div>
+        <table className="w-full border-collapse border border-black text-[11px]">
+          <thead>
+            <tr className="bg-gray-200">
+              <th className="border border-black p-1">NO</th>
+              <th className="border border-black p-1">KODE BS</th>
+              <th className="border border-black p-1">NAMA BARANG BS</th>
+              <th className="border border-black p-1">SAT</th>
+              <th className="border border-black p-1 text-right">HPP</th>
+              <th className="border border-black p-1 text-center">QTY</th>
+              <th className="border border-black p-1 text-right">SUB TOTAL</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((it, i) => (
+              <tr key={i}>
+                <td className="border border-black p-1 text-center">{i + 1}</td>
+                <td className="border border-black p-1 font-mono">{it.kd_bs}</td>
+                <td className="border border-black p-1">{it.nama_br}</td>
+                <td className="border border-black p-1 text-center">
+                  {it.satuan}
+                </td>
+                <td className="border border-black p-1 text-right font-mono">
+                  {formatAngka(it.hpp)}
+                </td>
+                <td className="border border-black p-1 text-center font-mono">
+                  {it.qty}
+                </td>
+                <td className="border border-black p-1 text-right font-mono">
+                  {formatAngka(it.sub_total)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Layout>
+  );
+}

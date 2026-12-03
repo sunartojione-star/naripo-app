@@ -88,21 +88,15 @@ export default function LoginPage() {
 
       localStorage.setItem("token", token);
 
-      let userRole = "";
       if (user) {
         localStorage.setItem("user", JSON.stringify(user));
         const kdCus = user.kd_cus || user.kdCus || user.username || "";
         if (kdCus) {
           localStorage.setItem("kd_cus", String(kdCus).toUpperCase());
         }
-        userRole = String(user.role || "").trim().toLowerCase();
       }
 
-      if (userRole === "karyawan") {
-        router.push("/opname");
-      } else {
-        router.push("/");
-      }
+      router.push("/");
     } catch (err: any) {
       setError(err.message || "Terjadi kesalahan pada server.");
     } finally {

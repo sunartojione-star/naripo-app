@@ -68,12 +68,6 @@ export default function Home() {
           .trim()
           .toLowerCase();
 
-        if (role === "karyawan") {
-          setUserRole("karyawan");
-          router.replace("/opname");
-          return;
-        }
-
         setUserRole(role);
         setIsAdminFlag(
           parsedUser.is_admin === true ||
@@ -84,7 +78,7 @@ export default function Home() {
         console.error("Gagal parsing data user", e);
       }
     }
-  }, [router]);
+  }, []);
 
   useEffect(() => {
     if (!isMounted || isKaryawan) return;
@@ -233,18 +227,69 @@ export default function Home() {
       });
       return;
     }
-    if (!isAdmin) {
+    if (!isAdmin && !isKaryawan) {
       setNoticeModal({
         title: "Akses Ditolak",
-        message:
-          "Menu Stok Opname hanya khusus untuk Admin & Pengurus.",
+        message: "Menu Stok Opname khusus untuk Admin, Pengurus, & Karyawan.",
       });
       return;
     }
     router.push("/opname/halamanopname");
   };
 
-  if (!isMounted || isKaryawan) return null;
+  const handleSoBs = () => {
+    if (!getToken()) {
+      setNoticeModal({
+        title: "Belum Login",
+        message: "Silakan login terlebih dahulu.",
+      });
+      return;
+    }
+    if (!isAdmin && !isKaryawan) {
+      setNoticeModal({
+        title: "Akses Ditolak",
+        message: "Menu SO BS khusus untuk Admin, Pengurus, & Karyawan.",
+      });
+      return;
+    }
+    router.push("/opname/so-bs");
+  };
+
+  if (!isMounted) return null;
+
+  // KHUSUS ROLE KARYAWAN: HANYA TAMPIL MENU STOK OPNAME & SO BS
+  if (isKaryawan) {
+    return (
+      <Layout>
+        <div className="max-w-3xl mx-auto px-3 sm:px-6 py-6 sm:py-10">
+          <div className="bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 text-white rounded-2xl p-5 sm:p-7 shadow-md">
+            <p className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-blue-100 mb-3 text-center">
+              Menu Karyawan
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+              <button
+                type="button"
+                onClick={handleStokOpname}
+                className="bg-purple-600 hover:bg-purple-700 active:scale-95 text-white px-4 py-5 rounded-xl font-bold transition shadow-sm flex items-center justify-center gap-2 text-sm sm:text-base"
+              >
+                <FiClipboard className="w-5 h-5 shrink-0" />
+                <span>STOK OPNAME</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSoBs}
+                className="bg-amber-500 hover:bg-amber-600 active:scale-95 text-white px-4 py-5 rounded-xl font-bold transition shadow-sm flex items-center justify-center gap-2 text-sm sm:text-base"
+              >
+                <FiBox className="w-5 h-5 shrink-0" />
+                <span>SO BS</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </Layout>
+    );
+  }
 
   return (
     <Layout>
@@ -337,6 +382,15 @@ export default function Home() {
                       <span>STOK OPNAME</span>
                     </button>
 
+                    <button
+                      type="button"
+                      onClick={handleSoBs}
+                      className="bg-amber-500 hover:bg-amber-600 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
+                    >
+                      <FiBox className="w-3.5 h-3.5 shrink-0" />
+                      <span>SO BS</span>
+                    </button>
+
                     <Link
                       href="/laporan/labarugi"
                       className="bg-teal-500 hover:bg-teal-600 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
@@ -395,7 +449,7 @@ export default function Home() {
 
                     <Link
                       href="/detail-barang"
-                      className="col-span-2 sm:col-span-1 bg-cyan-600 hover:bg-cyan-700 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
+                      className="bg-cyan-600 hover:bg-cyan-700 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
                     >
                       <FiPackage className="w-3.5 h-3.5 shrink-0" />
                       <span>DETAIL BARANG</span>
@@ -472,14 +526,12 @@ export default function Home() {
         </div>
       </div>
 
-      {/* Modal Detail Produk + Rekomendasi */}
       <ProductDetailModal
         product={selectedProduct}
         onClose={() => setSelectedProduct(null)}
         onSelectProduct={setSelectedProduct}
       />
 
-      {/* Modal Notifikasi In-App */}
       {noticeModal && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white border border-slate-200 w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl">

@@ -21,6 +21,7 @@ import {
   FiLayers,
   FiRefreshCw,
   FiFolder,
+  FiBox,
 } from "react-icons/fi";
 
 interface Barang {
@@ -166,6 +167,7 @@ export default function HalamanOpname() {
   // Ref Tabel & Input
   const tableContainerRef = useRef<HTMLDivElement>(null);
   const quickInputRef = useRef<HTMLInputElement>(null);
+  const modalQuickInputRef = useRef<HTMLInputElement>(null);
   const editSearchInputRef = useRef<HTMLInputElement>(null);
   const mobileQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const desktopQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
@@ -375,6 +377,23 @@ export default function HalamanOpname() {
       el.scrollIntoView({ block: "nearest" });
     }
   }, [quickHighlight, showQuickDropdown]);
+
+  // Pindahkan fokus ke input di dalam popup melayang saat popup pencarian terbuka
+  useEffect(() => {
+    if (showQuickDropdown) {
+      const timer = setTimeout(() => {
+        const el = modalQuickInputRef.current;
+        if (el) {
+          el.focus();
+          const len = el.value.length;
+          try {
+            el.setSelectionRange(len, len);
+          } catch {}
+        }
+      }, 20);
+      return () => clearTimeout(timer);
+    }
+  }, [showQuickDropdown]);
 
   useEffect(() => {
     return () => {
@@ -1027,11 +1046,12 @@ export default function HalamanOpname() {
         setQuickHighlight(total - 1);
         return;
       }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setShowQuickDropdown(false);
-        return;
-      }
+    }
+
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setShowQuickDropdown(false);
+      return;
     }
 
     if (e.key === "Enter") {
@@ -1475,7 +1495,7 @@ export default function HalamanOpname() {
       `}</style>
 
       {/* TAMPILAN LAYAR NORMAL (TEMA TERANG) */}
-      <div className="no-print max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-6 pb-20 lg:pb-8 bg-slate-50 text-slate-800 rounded-2xl shadow-sm border border-slate-200">
+      <div className="no-print max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-6 pb-24 lg:pb-8 bg-slate-50 text-slate-800 rounded-2xl shadow-sm border border-slate-200">
         {/* Header Title & Pemilih Proses 1 / Proses 2 + Mode Edit (Khusus Proses 2) */}
         <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 mb-2.5 sm:mb-4 shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -1576,6 +1596,14 @@ export default function HalamanOpname() {
                 </div>
               )}
 
+              <Link
+                href="/opname/so-bs"
+                className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-3 py-1.5 rounded-lg transition"
+              >
+                <FiBox className="w-3.5 h-3.5" />
+                SO BS
+              </Link>
+
               {canAccessRekonsiliasi && (
                 <Link
                   href={rekonsiliasiHref}
@@ -1670,7 +1698,7 @@ export default function HalamanOpname() {
                 </div>
 
                 {!isEditMode && opnameStage === 2 && (
-                  <div className="flex items-center gap-1.5 mt-1.5 ml-22 sm:ml-32">
+                  <div className="flex items-center gap-1.5 mt-1.5 ml-24 sm:ml-32">
                     <select
                       value={
                         p1BookOptions.some(
@@ -1822,6 +1850,7 @@ export default function HalamanOpname() {
                 <input
                   ref={quickInputRef}
                   type="text"
+                  enterKeyHint="search"
                   value={quickKeyword}
                   onChange={(e) => handleQuickSearchChange(e.target.value)}
                   onKeyDown={handleQuickSearchKeyDown}
@@ -1853,69 +1882,6 @@ export default function HalamanOpname() {
                 <span className="hidden sm:inline">Kamera</span>
               </button>
             </div>
-
-            {showQuickDropdown && (
-              <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl z-40 max-h-[60vh] overflow-y-auto p-1.5 space-y-1">
-                {quickSearching ? (
-                  <div className="p-2.5 text-center text-slate-500 text-xs">
-                    Mencari semua barang...
-                  </div>
-                ) : quickResults.length === 0 ? (
-                  <div className="p-2.5 text-center text-slate-500 text-xs">
-                    Barang tidak ditemukan.
-                  </div>
-                ) : (
-                  <>
-                    <div className="sticky top-0 z-10 bg-white/95 backdrop-blur-xs px-2 py-1 text-[10px] text-teal-700 font-semibold border-b border-slate-200 flex items-center justify-between">
-                      <span>Ditemukan {quickResults.length} barang</span>
-                      <span className="text-slate-400">
-                        ↑↓ / PgUp PgDn • Enter pilih
-                      </span>
-                    </div>
-                    {quickResults.map((b, idx) => {
-                      const isHighlighted = idx === quickHighlight;
-                      return (
-                        <div
-                          key={b.kd_br}
-                          ref={(el) => {
-                            quickOptionRefs.current[idx] = el;
-                          }}
-                          onMouseEnter={() => setQuickHighlight(idx)}
-                          onClick={() => addItemToKeranjang(b)}
-                          className={`p-2 rounded-lg cursor-pointer flex justify-between items-center transition border ${
-                            isHighlighted
-                              ? "bg-teal-50 border-teal-500 ring-1 ring-teal-500"
-                              : "bg-slate-50 hover:bg-teal-50/60 border-slate-200 hover:border-teal-300"
-                          }`}
-                        >
-                          <div>
-                            <div className="font-mono text-teal-700 text-[11px] flex items-center gap-1.5">
-                              <span className="font-bold">{b.kd_br}</span>
-                              {b.barcode && (
-                                <span className="text-[9px] text-slate-600 bg-white px-1.5 py-0.5 rounded border border-slate-200">
-                                  Barcode: {b.barcode}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-slate-900 font-semibold text-xs line-clamp-1">
-                              {b.nama}
-                            </div>
-                          </div>
-                          <div className="text-right shrink-0 ml-2">
-                            <div className="text-[9px] text-slate-500">
-                              Sat: {b.satuan}
-                            </div>
-                            <div className="text-cyan-700 font-mono text-[11px] font-bold">
-                              {formatAngka(getBarangHppTerakhir(b))}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </>
-                )}
-              </div>
-            )}
           </div>
         </div>
 
@@ -2241,6 +2207,161 @@ export default function HalamanOpname() {
             Download PDF
           </button>
         </div>
+
+        {/* MODAL PENCARIAN BARANG MELAYANG FULL (HP / TAB / PC) */}
+        {showQuickDropdown && (
+          <div
+            onClick={() => setShowQuickDropdown(false)}
+            className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs z-[80] flex items-center justify-center p-2 sm:p-4 md:p-6"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-4xl h-[92dvh] sm:h-[86vh] bg-white border border-slate-200 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+            >
+              {/* Header Modal Pencarian */}
+              <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 bg-teal-700 text-white flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FiSearch className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-200 shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-sm sm:text-base leading-tight truncate">
+                      Cari Barang Opname
+                    </h3>
+                    <p className="text-[11px] text-teal-100">
+                      {quickSearching
+                        ? "Sedang mencari barang..."
+                        : `Ditemukan ${quickResults.length} barang`}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickDropdown(false)}
+                  className="text-white/85 hover:text-white bg-white/10 hover:bg-white/20 p-1.5 rounded-lg transition shrink-0"
+                  title="Tutup Pencarian"
+                >
+                  <FiX className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Input Pencarian di dalam Modal */}
+              <div className="p-2.5 sm:p-3 bg-slate-50 border-b border-slate-200 shrink-0">
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <FiSearch className="w-4 h-4 text-teal-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      ref={modalQuickInputRef}
+                      type="text"
+                      enterKeyHint="search"
+                      value={quickKeyword}
+                      onChange={(e) => handleQuickSearchChange(e.target.value)}
+                      onKeyDown={handleQuickSearchKeyDown}
+                      placeholder="Ketik nama barang, kode, atau scan barcode..."
+                      className="w-full bg-white border-2 border-teal-500 rounded-xl pl-9 pr-9 py-2 sm:py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20"
+                    />
+                    {quickKeyword && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickKeyword("");
+                          setQuickResults([]);
+                          modalQuickInputRef.current?.focus();
+                        }}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
+                        title="Hapus kata kunci"
+                      >
+                        <FiX className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowQuickDropdown(false);
+                      startCamera();
+                    }}
+                    className="bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl font-bold flex items-center gap-1.5 shadow-xs active:scale-95 transition shrink-0 text-xs sm:text-sm"
+                    title="Buka Kamera Barcode Scanner"
+                  >
+                    <FiCamera className="w-4 h-4 sm:w-5 sm:h-5" />
+                    <span className="hidden sm:inline">Kamera</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Daftar Hasil Pencarian (Scrollable Penuh) */}
+              <div className="flex-1 overflow-y-auto p-2.5 sm:p-3 space-y-1.5 bg-white">
+                {quickSearching ? (
+                  <div className="py-12 text-center text-slate-500 text-xs sm:text-sm">
+                    Mencari semua barang...
+                  </div>
+                ) : quickResults.length === 0 ? (
+                  <div className="py-12 text-center text-slate-500 text-xs sm:text-sm">
+                    Barang tidak ditemukan. Coba kata kunci lain.
+                  </div>
+                ) : (
+                  quickResults.map((b, idx) => {
+                    const isHighlighted = idx === quickHighlight;
+                    return (
+                      <div
+                        key={b.kd_br}
+                        ref={(el) => {
+                          quickOptionRefs.current[idx] = el;
+                        }}
+                        onMouseEnter={() => setQuickHighlight(idx)}
+                        onClick={() => addItemToKeranjang(b)}
+                        className={`p-2.5 sm:p-3 rounded-xl cursor-pointer flex justify-between items-center gap-3 transition border ${
+                          isHighlighted
+                            ? "bg-teal-50 border-teal-500 ring-1 ring-teal-500"
+                            : "bg-slate-50/80 hover:bg-teal-50/60 border-slate-200 hover:border-teal-300"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-mono text-teal-700 text-xs flex flex-wrap items-center gap-1.5 mb-0.5">
+                            <span className="font-bold">{b.kd_br}</span>
+                            {b.barcode && (
+                              <span className="text-[10px] text-slate-600 bg-white px-1.5 py-0.5 rounded border border-slate-200">
+                                Barcode: {b.barcode}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-slate-900 font-semibold text-xs sm:text-sm break-words">
+                            {b.nama}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-[10px] sm:text-xs text-slate-500">
+                            Sat: <span className="font-semibold">{b.satuan}</span>
+                          </div>
+                          <div className="text-cyan-700 font-mono text-xs sm:text-sm font-bold">
+                            {formatAngka(getBarangHppTerakhir(b))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Footer Modal Pencarian */}
+              <div className="px-3 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
+                <span className="text-[11px] text-slate-500 hidden sm:inline">
+                  Gunakan ↑↓ / PgUp PgDn • Enter untuk pilih • Esc untuk tutup
+                </span>
+                <span className="text-[11px] text-slate-500 sm:hidden">
+                  Ketuk barang untuk pilih
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickDropdown(false)}
+                  className="bg-slate-200 hover:bg-slate-300 text-slate-800 px-5 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition active:scale-95"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* MODAL PILIH BUKU OPNAME UNTUK EDIT (KHUSUS PROSES 2) */}
         {showEditPickerModal && opnameStage === 2 && (
