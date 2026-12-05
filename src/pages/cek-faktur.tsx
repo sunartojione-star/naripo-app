@@ -51,7 +51,7 @@ interface DetailBarangFaktur {
 
 interface SummaryFaktur {
   total_faktur: number;
-  total_transaksi: number;
+  total_jual: number;
   saldo_akhir: number;
 }
 
@@ -234,9 +234,18 @@ export default function CekFakturPage() {
         setTotalFaktur(Number(json?.total ?? rows.length));
 
         if (json?.summary) {
+          const hasSummaryTotalJual =
+            json.summary.total_jual !== undefined &&
+            json.summary.total_jual !== null;
+          const sumTotalJual = rows.reduce(
+            (acc, row) => acc + Number(row.total_jual ?? 0),
+            0
+          );
           setSummary({
             total_faktur: Number(json.summary.total_faktur ?? rows.length),
-            total_transaksi: Number(json.summary.total_transaksi ?? 0),
+            total_jual: hasSummaryTotalJual
+              ? Number(json.summary.total_jual)
+              : sumTotalJual,
             saldo_akhir: Number(json.summary.saldo_akhir ?? 0),
           });
         } else {
@@ -490,12 +499,9 @@ export default function CekFakturPage() {
   };
 
   const displayTotalFaktur = summary ? summary.total_faktur : totalFaktur;
-  const displayTotalTransaksi = summary
-    ? summary.total_transaksi
-    : fakturList.reduce(
-        (acc, row) => acc + Number(row.total_transaksi ?? row.total_jual ?? 0),
-        0
-      );
+  const displayTotalJual = summary
+    ? summary.total_jual
+    : fakturList.reduce((acc, row) => acc + Number(row.total_jual ?? 0), 0);
   const displaySaldoAkhir = summary
     ? summary.saldo_akhir
     : fakturList.length > 0
@@ -657,10 +663,10 @@ export default function CekFakturPage() {
           </div>
           <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
             <p className="text-[11px] text-slate-500 font-medium">
-              Total Transaksi
+              Total Jual
             </p>
             <p className="text-sm sm:text-base font-bold text-emerald-600 mt-0.5 break-words">
-              {formatRupiah(displayTotalTransaksi)}
+              {formatRupiah(displayTotalJual)}
             </p>
           </div>
           <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
@@ -723,7 +729,7 @@ export default function CekFakturPage() {
                     Saldo Akhir: {formatRupiah(item.saldo_akhir)}
                   </span>
                   <span className="font-bold text-emerald-700">
-                    {formatRupiah(item.total_transaksi ?? item.total_jual)}
+                    {formatRupiah(item.total_jual)}
                   </span>
                 </div>
               </button>

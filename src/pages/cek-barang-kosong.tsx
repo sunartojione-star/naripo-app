@@ -35,6 +35,9 @@ interface BarangKosongRow {
   tgl_jual_akhir?: string | null;
   total_qty_po?: number | string | null;
   total_qty_jual?: number | string | null;
+  h_anggota?: number | string | null;
+  harga?: number | string | null;
+  h_jual?: number | string | null;
   [key: string]: unknown;
 }
 
@@ -55,6 +58,7 @@ interface SummaryTotals {
   totalPo: number;
   totalJual: number;
   totalKosong: number;
+  totalNilaiKosong: number;
 }
 
 interface CartToast {
@@ -110,6 +114,43 @@ const getQtyKosong = (row: BarangKosongRow): number => {
   return Math.max(0, po - jual);
 };
 
+const extractProductPrice = (
+  obj: Record<string, unknown> | null | undefined
+): number => {
+  if (!obj) return 0;
+  const candidates = [
+    obj.h_anggota,
+    obj.harga_anggota,
+    obj.harga,
+    obj.h_jual,
+    obj.harga_jual,
+    obj.hrg,
+    obj.harga_satuan,
+  ];
+  for (const c of candidates) {
+    const n = toNumber(c);
+    if (n > 0) return n;
+  }
+  return 0;
+};
+
+const getNilaiKosongRp = (
+  row: BarangKosongRow,
+  priceMap: Record<string, number>
+): number => {
+  const explicitTotal = toNumber(
+    row.nilai_kosong ?? row.total_nilai_kosong ?? row.total_rp_kosong ?? 0
+  );
+  if (explicitTotal > 0) return explicitTotal;
+
+  const qtyKosong = getQtyKosong(row);
+  if (qtyKosong <= 0) return 0;
+
+  const kdBr = String(row.kd_br || "").trim();
+  const unitPrice = extractProductPrice(row) || (kdBr ? priceMap[kdBr] || 0 : 0);
+  return qtyKosong * unitPrice;
+};
+
 const getStoredToken = (): string | null => {
   if (typeof window === "undefined") return null;
   return localStorage.getItem("token") || localStorage.getItem("auth_token");
@@ -162,6 +203,8 @@ export default function CekBarangKosongPage() {
 
   // Data & UI state
   const [rows, setRows] = useState<BarangKosongRow[]>([]);
+  const [priceMap, setPriceMap] = useState<Record<string, number>>({});
+  const [loadingPrices, setLoadingPrices] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [hasFetched, setHasFetched] = useState<boolean>(false);
@@ -250,6 +293,128 @@ export default function CekBarangKosongPage() {
     initAuth();
   }, [router, API_URL]);
 
+  // Ambil detail produk (termasuk harga h_anggota) dari /barangs
+  const resolveProductForCart = async (
+    row: BarangKosongRow,
+    token: string | null
+  ): Promise<Record<string, unknown>> => {
+    const kdBr = String(row.kd_br || "").trim();
+    if (kdBr && productCacheRef.current[kdBr]) {
+      return productCacheRef.current[kdBr];
+    }
+
+    const fallbackProduct: Record<string, unknown> = {
+      kd_br: kdBr,
+      nama: String(row.nama_brg || kdBr),
+      satuan: String(row.satuan || "PCS"),
+      h_anggota: extractProductPrice(row) || (kdBr ? priceMap[kdBr] || 0 : 0),
+      kd: "",
+      ket: "",
+      gambar: "",
+    };
+
+    if (!kdBr || !token) return fallbackProduct;
+
+    try {
+      const res = await fetch(
+        `${API_URL}/barangs?search=${encodeURIComponent(kdBr)}&limit=15`,
+        {
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+
+      if (res.ok) {
+        const json = await res.json().catch(() => null);
+        const list: any[] = Array.isArray(json)
+          ? json
+          : Array.isArray(json?.data)
+            ? json.data
+            : [];
+
+        const exact = list.find(
+          (b) => String(b?.kd_br || "").trim() === kdBr
+        );
+
+        if (exact) {
+          productCacheRef.current[kdBr] = exact;
+          return exact;
+        }
+      }
+    } catch {
+      // Gunakan fallback jika gagal fetch detail harga
+    }
+
+    return fallbackProduct;
+  };
+
+  // Lengkapi harga satuan barang kosong dari /barangs jika belum ada di respons laporan
+  const hydratePricesForRows = async (
+    dataRows: BarangKosongRow[],
+    token: string
+  ) => {
+    const initialUpdates: Record<string, number> = {};
+    const rowsToFetch: BarangKosongRow[] = [];
+    const seen = new Set<string>();
+
+    for (const row of dataRows) {
+      const kdBr = String(row.kd_br || "").trim();
+      if (!kdBr || seen.has(kdBr)) continue;
+      seen.add(kdBr);
+
+      const rowPrice = extractProductPrice(row);
+      if (rowPrice > 0) {
+        initialUpdates[kdBr] = rowPrice;
+        continue;
+      }
+
+      if (productCacheRef.current[kdBr]) {
+        const cachedPrice = extractProductPrice(productCacheRef.current[kdBr]);
+        if (cachedPrice > 0) {
+          initialUpdates[kdBr] = cachedPrice;
+          continue;
+        }
+      }
+
+      rowsToFetch.push(row);
+    }
+
+    if (Object.keys(initialUpdates).length > 0) {
+      setPriceMap((prev) => ({ ...prev, ...initialUpdates }));
+    }
+
+    if (rowsToFetch.length === 0) return;
+
+    setLoadingPrices(true);
+    try {
+      const chunkSize = 5;
+      for (let i = 0; i < rowsToFetch.length; i += chunkSize) {
+        const chunk = rowsToFetch.slice(i, i + chunkSize);
+        const resolvedList = await Promise.all(
+          chunk.map(async (row) => {
+            const kdBr = String(row.kd_br || "").trim();
+            const product = await resolveProductForCart(row, token);
+            return { kdBr, price: extractProductPrice(product) };
+          })
+        );
+
+        const batchUpdates: Record<string, number> = {};
+        for (const item of resolvedList) {
+          if (item.kdBr && item.price > 0) {
+            batchUpdates[item.kdBr] = item.price;
+          }
+        }
+        if (Object.keys(batchUpdates).length > 0) {
+          setPriceMap((prev) => ({ ...prev, ...batchUpdates }));
+        }
+      }
+    } finally {
+      setLoadingPrices(false);
+    }
+  };
+
   const fetchBarangKosong = async (overrideKodeCus?: string) => {
     if (typeof window === "undefined") return;
     const token = getStoredToken();
@@ -335,6 +500,7 @@ export default function CekBarangKosongPage() {
 
       setRows(dataRows);
       setHasFetched(true);
+      void hydratePricesForRows(dataRows, token);
     } catch (err: unknown) {
       const msg =
         err instanceof Error
@@ -352,63 +518,6 @@ export default function CekBarangKosongPage() {
     fetchBarangKosong(myKodeCus);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady]);
-
-  // Ambil detail produk (termasuk harga h_anggota) dari /barangs
-  const resolveProductForCart = async (
-    row: BarangKosongRow,
-    token: string | null
-  ): Promise<Record<string, unknown>> => {
-    const kdBr = String(row.kd_br || "").trim();
-    if (kdBr && productCacheRef.current[kdBr]) {
-      return productCacheRef.current[kdBr];
-    }
-
-    const fallbackProduct: Record<string, unknown> = {
-      kd_br: kdBr,
-      nama: String(row.nama_brg || kdBr),
-      satuan: String(row.satuan || "PCS"),
-      h_anggota: 0,
-      kd: "",
-      ket: "",
-      gambar: "",
-    };
-
-    if (!kdBr || !token) return fallbackProduct;
-
-    try {
-      const res = await fetch(
-        `${API_URL}/barangs?search=${encodeURIComponent(kdBr)}&limit=15`,
-        {
-          headers: {
-            Accept: "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-        }
-      );
-
-      if (res.ok) {
-        const json = await res.json().catch(() => null);
-        const list: any[] = Array.isArray(json)
-          ? json
-          : Array.isArray(json?.data)
-            ? json.data
-            : [];
-
-        const exact = list.find(
-          (b) => String(b?.kd_br || "").trim() === kdBr
-        );
-
-        if (exact) {
-          productCacheRef.current[kdBr] = exact;
-          return exact;
-        }
-      }
-    } catch {
-      // Gunakan fallback jika gagal fetch detail harga
-    }
-
-    return fallbackProduct;
-  };
 
   const handleAddSingleToCart = async (row: BarangKosongRow) => {
     const kdBr = String(row.kd_br || "").trim();
@@ -477,7 +586,7 @@ export default function CekBarangKosongPage() {
     return rows.filter((r) => {
       const kdBr = String(r.kd_br || "").toLowerCase();
       const namaBrg = String(r.nama_brg || "").toLowerCase();
-      return kdBr.includes(q) || namaBrg.includes(q);
+      return namaBrg.includes(q) || kdBr.includes(q);
     });
   }, [rows, searchQuery]);
 
@@ -487,11 +596,12 @@ export default function CekBarangKosongPage() {
         acc.totalPo += toNumber(r.total_qty_po);
         acc.totalJual += toNumber(r.total_qty_jual);
         acc.totalKosong += getQtyKosong(r);
+        acc.totalNilaiKosong += getNilaiKosongRp(r, priceMap);
         return acc;
       },
-      { totalPo: 0, totalJual: 0, totalKosong: 0 }
+      { totalPo: 0, totalJual: 0, totalKosong: 0, totalNilaiKosong: 0 }
     );
-  }, [filteredRows]);
+  }, [filteredRows, priceMap]);
 
   const customerName = useMemo(() => {
     return (
@@ -533,6 +643,7 @@ export default function CekBarangKosongPage() {
         const qtyPo = toNumber(row.total_qty_po);
         const qtyJual = toNumber(row.total_qty_jual);
         const qtyKosong = getQtyKosong(row);
+        const nilaiKosong = getNilaiKosongRp(row, priceMap);
         const tglPoText = formatDateRange(row.tgl_po_awal, row.tgl_po_akhir);
         const tglFakturText = formatDateRange(
           row.tgl_jual_awal,
@@ -542,7 +653,6 @@ export default function CekBarangKosongPage() {
         return `
           <tr>
             <td class="center">${idx + 1}</td>
-            <td class="mono nowrap">${escapeHtml(row.kd_br || "-")}</td>
             <td>${escapeHtml(row.nama_brg || "-")}</td>
             <td class="center nowrap">${escapeHtml(row.satuan || "-")}</td>
             <td class="center nowrap">${escapeHtml(tglPoText)}</td>
@@ -556,6 +666,7 @@ export default function CekBarangKosongPage() {
             <td class="right blue nowrap">${qtyPo.toLocaleString("id-ID")}</td>
             <td class="right green nowrap">${qtyJual.toLocaleString("id-ID")}</td>
             <td class="right red bold nowrap">${qtyKosong.toLocaleString("id-ID")}</td>
+            <td class="right red bold nowrap">Rp ${nilaiKosong.toLocaleString("id-ID")}</td>
           </tr>
         `;
       })
@@ -663,13 +774,13 @@ export default function CekBarangKosongPage() {
             border-color: #fda4af;
           }
           .kpi-label {
-            font-size: 8.5px;
+            font-size: 8px;
             color: #64748b;
             font-weight: 700;
             text-transform: uppercase;
           }
           .kpi-value {
-            font-size: 13px;
+            font-size: 12px;
             font-weight: 800;
             margin-top: 1px;
           }
@@ -715,7 +826,6 @@ export default function CekBarangKosongPage() {
           .center { text-align: center !important; }
           .right { text-align: right !important; }
           .nowrap { white-space: nowrap; }
-          .mono { font-family: monospace; font-weight: 700; }
           .bold { font-weight: 800; }
           .blue { color: #1d4ed8; }
           .green { color: #047857; }
@@ -773,13 +883,16 @@ export default function CekBarangKosongPage() {
                     <div class="kpi-label" style="color:#be123c;">Total Qty Kosong</div>
                     <div class="kpi-value red">${summary.totalKosong.toLocaleString("id-ID")}</div>
                   </div>
+                  <div class="kpi-box kosong">
+                    <div class="kpi-label" style="color:#be123c;">Total Nilai Kosong</div>
+                    <div class="kpi-value red">Rp ${summary.totalNilaiKosong.toLocaleString("id-ID")}</div>
+                  </div>
                 </div>
 
                 <table class="data-table">
                   <thead>
                     <tr>
                       <th class="center" style="width:26px;">No</th>
-                      <th style="width:58px;">Kode</th>
                       <th>Nama Barang</th>
                       <th class="center" style="width:36px;">Sat</th>
                       <th class="center" style="width:66px;">Tgl PO</th>
@@ -787,15 +900,17 @@ export default function CekBarangKosongPage() {
                       <th class="right" style="width:36px;">PO</th>
                       <th class="right" style="width:42px;">Faktur</th>
                       <th class="right" style="width:44px;">Kosong</th>
+                      <th class="right" style="width:76px;">Nilai (Rp)</th>
                     </tr>
                   </thead>
                   <tbody>
                     ${rowsHtml}
                     <tr class="total-row">
-                      <td colspan="6" class="right">TOTAL (${filteredRows.length.toLocaleString("id-ID")} ITEM)</td>
+                      <td colspan="5" class="right">TOTAL (${filteredRows.length.toLocaleString("id-ID")} ITEM)</td>
                       <td class="right blue">${summary.totalPo.toLocaleString("id-ID")}</td>
                       <td class="right green">${summary.totalJual.toLocaleString("id-ID")}</td>
                       <td class="right red">${summary.totalKosong.toLocaleString("id-ID")}</td>
+                      <td class="right red">Rp ${summary.totalNilaiKosong.toLocaleString("id-ID")}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -1068,7 +1183,7 @@ export default function CekBarangKosongPage() {
           )}
 
           {/* Summary Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
             <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
               <div className="text-[11px] font-semibold text-slate-500">
                 Total Item Kosong
@@ -1101,6 +1216,17 @@ export default function CekBarangKosongPage() {
                 {summary.totalKosong.toLocaleString("id-ID")}
               </div>
             </div>
+            <div className="col-span-2 sm:col-span-2 lg:col-span-1 bg-rose-50 rounded-2xl border border-rose-200 p-3 shadow-sm">
+              <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-rose-600">
+                <span>Total Nilai Kosong</span>
+                {loadingPrices && (
+                  <FiRefreshCw className="w-3 h-3 animate-spin text-rose-500" />
+                )}
+              </div>
+              <div className="text-lg sm:text-xl font-extrabold text-rose-700 mt-0.5 truncate">
+                Rp {summary.totalNilaiKosong.toLocaleString("id-ID")}
+              </div>
+            </div>
           </div>
 
           {/* Search Filter Bar */}
@@ -1115,7 +1241,7 @@ export default function CekBarangKosongPage() {
               enterKeyHint="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari kode barang atau nama barang..."
+              placeholder="Cari nama barang..."
               className="w-full text-xs sm:text-sm bg-transparent focus:outline-none text-slate-700"
             />
             {searchQuery && (
@@ -1158,6 +1284,7 @@ export default function CekBarangKosongPage() {
                   const qtyPo = toNumber(row.total_qty_po);
                   const qtyJual = toNumber(row.total_qty_jual);
                   const qtyKosong = getQtyKosong(row);
+                  const nilaiKosong = getNilaiKosongRp(row, priceMap);
                   const isInCart = cartKdSet.has(kdBr);
                   const isAddingThis = addingKdBr === kdBr;
                   const tglPoText = formatDateRange(
@@ -1177,9 +1304,6 @@ export default function CekBarangKosongPage() {
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
-                              {kdBr || "-"}
-                            </span>
                             <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-teal-50 text-teal-700">
                               {row.satuan || "-"}
                             </span>
@@ -1253,6 +1377,15 @@ export default function CekBarangKosongPage() {
                         </div>
                       </div>
 
+                      <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-rose-50/80 border border-rose-200 text-xs">
+                        <span className="font-semibold text-rose-700">
+                          Nilai Kosong (Rp)
+                        </span>
+                        <span className="font-extrabold text-rose-700">
+                          Rp {nilaiKosong.toLocaleString("id-ID")}
+                        </span>
+                      </div>
+
                       <button
                         type="button"
                         onClick={() => handleAddSingleToCart(row)}
@@ -1282,7 +1415,6 @@ export default function CekBarangKosongPage() {
                     <thead className="bg-slate-100 sticky top-0 z-10 text-[11px] uppercase text-slate-600 font-bold border-b border-slate-200">
                       <tr>
                         <th className="py-3 px-3 w-10 text-center">No</th>
-                        <th className="py-3 px-3">Kode</th>
                         <th className="py-3 px-3">Nama Barang</th>
                         <th className="py-3 px-3 text-center">Satuan</th>
                         <th className="py-3 px-3">Tgl PO</th>
@@ -1291,6 +1423,9 @@ export default function CekBarangKosongPage() {
                         <th className="py-3 px-3 text-right">Qty Faktur</th>
                         <th className="py-3 px-3 text-right bg-rose-50 text-rose-700">
                           Qty Kosong
+                        </th>
+                        <th className="py-3 px-3 text-right bg-rose-50 text-rose-700 whitespace-nowrap">
+                          Nilai Kosong (Rp)
                         </th>
                         <th className="py-3 px-3 text-center w-36">Aksi</th>
                       </tr>
@@ -1301,6 +1436,7 @@ export default function CekBarangKosongPage() {
                         const qtyPo = toNumber(row.total_qty_po);
                         const qtyJual = toNumber(row.total_qty_jual);
                         const qtyKosong = getQtyKosong(row);
+                        const nilaiKosong = getNilaiKosongRp(row, priceMap);
                         const isInCart = cartKdSet.has(kdBr);
                         const isAddingThis = addingKdBr === kdBr;
                         const tglPoText = formatDateRange(
@@ -1319,9 +1455,6 @@ export default function CekBarangKosongPage() {
                           >
                             <td className="py-2.5 px-3 text-center text-slate-400 font-semibold">
                               {idx + 1}
-                            </td>
-                            <td className="py-2.5 px-3 font-mono font-semibold text-slate-700 whitespace-nowrap">
-                              {kdBr || "-"}
                             </td>
                             <td className="py-2.5 px-3 font-medium text-slate-800">
                               <div className="flex items-center gap-2">
@@ -1360,6 +1493,9 @@ export default function CekBarangKosongPage() {
                             </td>
                             <td className="py-2.5 px-3 text-right font-extrabold text-rose-600 bg-rose-50/50">
                               {qtyKosong.toLocaleString("id-ID")}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-extrabold text-rose-700 bg-rose-50/50 whitespace-nowrap">
+                              Rp {nilaiKosong.toLocaleString("id-ID")}
                             </td>
                             <td className="py-2.5 px-3 text-center">
                               <button

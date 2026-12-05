@@ -26,7 +26,7 @@ interface OpnameDetailRow {
   qty: number;
 }
 
-type RowStatus = "COCOK" | "SELISIH" | "HANYA_P1" | "HANYA_P2";
+type RowStatus = "SESUAI" | "SELISIH" | "HANYA_P1" | "HANYA_P2";
 
 interface ComparisonRow {
   kd_br: string;
@@ -50,7 +50,7 @@ interface BookOption {
   statusP2: string;
 }
 
-type FilterTab = "SEMUA" | "SELISIH" | "COCOK" | "SATU_PROSES";
+type FilterTab = "SEMUA" | "SELISIH" | "SESUAI" | "SATU_PROSES";
 
 // Mapping endpoint sesuai alur terbaru:
 // Proses 1 -> master-opname-2, Proses 2 -> master-opname
@@ -380,10 +380,10 @@ export default function RekonsiliasiOpnamePage() {
   };
 
   useEffect(() => {
-    if (authChecked) {
+    if (authChecked && router.isReady) {
       void fetchBookOptions(true);
     }
-  }, [authChecked]);
+  }, [authChecked, router.isReady]);
 
   const fetchStageData = async (
     endpoint: string,
@@ -542,7 +542,7 @@ export default function RekonsiliasiOpnamePage() {
     return Array.from(map.values()).map((r) => {
       const selisih = r.qtyP2 - r.qtyP1;
       const selisihRp = selisih * r.hpp;
-      let status: RowStatus = "COCOK";
+      let status: RowStatus = "SESUAI";
       if (!r.inP2) {
         status = "HANYA_P1";
       } else if (!r.inP1) {
@@ -567,8 +567,8 @@ export default function RekonsiliasiOpnamePage() {
 
   const counts = useMemo(() => {
     const total = comparisonRows.length;
-    const cocok = comparisonRows.filter((r) => r.status === "COCOK").length;
-    const selisih = comparisonRows.filter((r) => r.status !== "COCOK").length;
+    const sesuai = comparisonRows.filter((r) => r.status === "SESUAI").length;
+    const selisih = comparisonRows.filter((r) => r.status !== "SESUAI").length;
     const satuProses = comparisonRows.filter(
       (r) => r.status === "HANYA_P1" || r.status === "HANYA_P2"
     ).length;
@@ -580,7 +580,7 @@ export default function RekonsiliasiOpnamePage() {
     );
     return {
       total,
-      cocok,
+      sesuai,
       selisih,
       satuProses,
       totalQtyP1,
@@ -592,8 +592,8 @@ export default function RekonsiliasiOpnamePage() {
   const filteredRows = useMemo(() => {
     const q = itemSearch.trim().toLowerCase();
     return comparisonRows.filter((r) => {
-      if (activeTab === "SELISIH" && r.status === "COCOK") return false;
-      if (activeTab === "COCOK" && r.status !== "COCOK") return false;
+      if (activeTab === "SELISIH" && r.status === "SESUAI") return false;
+      if (activeTab === "SESUAI" && r.status !== "SESUAI") return false;
       if (
         activeTab === "SATU_PROSES" &&
         r.status !== "HANYA_P1" &&
@@ -603,8 +603,8 @@ export default function RekonsiliasiOpnamePage() {
       }
       if (q) {
         return (
-          r.kd_br.toLowerCase().includes(q) ||
-          r.nama_br.toLowerCase().includes(q)
+          r.nama_br.toLowerCase().includes(q) ||
+          r.kd_br.toLowerCase().includes(q)
         );
       }
       return true;
@@ -622,7 +622,6 @@ export default function RekonsiliasiOpnamePage() {
 
     const headers = [
       "NO",
-      "KODE",
       "NAMA BARANG",
       "SAT",
       "HPP (RP)",
@@ -631,6 +630,7 @@ export default function RekonsiliasiOpnamePage() {
       "SELISIH",
       "SELISIH (RP)",
       "STATUS",
+      "ACC",
     ];
 
     const escapeCsv = (val: string | number) => {
@@ -646,7 +646,6 @@ export default function RekonsiliasiOpnamePage() {
       ...filteredRows.map((r, idx) =>
         [
           idx + 1,
-          escapeCsv(r.kd_br),
           escapeCsv(r.nama_br),
           escapeCsv(r.satuan),
           r.hpp,
@@ -655,6 +654,7 @@ export default function RekonsiliasiOpnamePage() {
           r.selisih,
           r.selisihRp,
           escapeCsv(r.status),
+          "",
         ].join(",")
       ),
     ];
@@ -686,7 +686,7 @@ export default function RekonsiliasiOpnamePage() {
 
     const rowsHtml = filteredRows
       .map((row, idx) => {
-        const isSelisih = row.status !== "COCOK" || row.selisih !== 0;
+        const isSelisih = row.status !== "SESUAI" || row.selisih !== 0;
         const rowStyle = isSelisih
           ? "background:#fef2f2;color:#b91c1c;font-weight:700;"
           : "background:#ffffff;color:#0f172a;";
@@ -700,7 +700,6 @@ export default function RekonsiliasiOpnamePage() {
         return `
           <tr style="${rowStyle}">
             <td style="text-align:center;">${idx + 1}</td>
-            <td style="font-family:monospace;">${row.kd_br}</td>
             <td>${row.nama_br}</td>
             <td style="text-align:center;">${row.satuan}</td>
             <td style="text-align:right;">${row.hpp.toLocaleString("id-ID")}</td>
@@ -709,6 +708,7 @@ export default function RekonsiliasiOpnamePage() {
             <td style="text-align:right;">${selisihStr}</td>
             <td style="text-align:right;">${selisihRpStr}</td>
             <td style="text-align:center;">${row.status}</td>
+            <td style="text-align:center;border-left:1px solid #cbd5e1;"></td>
           </tr>
         `;
       })
@@ -751,7 +751,7 @@ export default function RekonsiliasiOpnamePage() {
             </div>
             <div>
               <strong>Dicetak:</strong> ${getTodayDDMMYYYY()} &nbsp;|&nbsp;
-              <strong>Total Item:</strong> ${counts.total} (Cocok: ${counts.cocok}, <span style="color:#b91c1c;">Selisih: ${counts.selisih}</span>)
+              <strong>Total Item:</strong> ${counts.total} (sesuai: ${counts.sesuai}, <span style="color:#b91c1c;">Selisih: ${counts.selisih}</span>)
             </div>
           </div>
 
@@ -780,7 +780,6 @@ export default function RekonsiliasiOpnamePage() {
             <thead>
               <tr>
                 <th style="width:28px;text-align:center;">NO</th>
-                <th style="width:68px;">KODE</th>
                 <th>NAMA BARANG</th>
                 <th style="width:42px;text-align:center;">SAT</th>
                 <th style="width:66px;text-align:right;">HPP</th>
@@ -789,6 +788,7 @@ export default function RekonsiliasiOpnamePage() {
                 <th style="width:52px;text-align:right;">SELISIH</th>
                 <th style="width:76px;text-align:right;">SELISIH (RP)</th>
                 <th style="width:66px;text-align:center;">STATUS</th>
+                <th style="width:60px;text-align:center;border-left:1px solid #cbd5e1;">ACC</th>
               </tr>
             </thead>
             <tbody>
@@ -822,7 +822,7 @@ export default function RekonsiliasiOpnamePage() {
   };
 
   const renderStatusBadge = (status: RowStatus) => {
-    if (status === "COCOK") {
+    if (status === "SESUAI") {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
           <svg
@@ -838,7 +838,7 @@ export default function RekonsiliasiOpnamePage() {
               d="M5 13l4 4L19 7"
             />
           </svg>
-          COCOK
+          SESUAI
         </span>
       );
     }
@@ -1100,7 +1100,7 @@ export default function RekonsiliasiOpnamePage() {
                       </div>
                     ) : filteredBookOptions.length === 0 ? (
                       <div className="p-4 text-center text-slate-400">
-                        Tidak ada buku BELUM GABUNG yang cocok.
+                        Tidak ada buku BELUM GABUNG yang sesuai.
                       </div>
                     ) : (
                       filteredBookOptions.map((b) => {
@@ -1319,10 +1319,10 @@ export default function RekonsiliasiOpnamePage() {
 
             <div className="bg-white rounded-2xl border border-emerald-200 p-3.5 shadow-xs">
               <p className="text-[11px] text-emerald-700 font-semibold">
-                Cocok (P1 = P2)
+                Sesuai (P1 = P2)
               </p>
               <p className="text-xl font-extrabold text-emerald-700 mt-1">
-                {counts.cocok}
+                {counts.sesuai}
               </p>
             </div>
 
@@ -1375,14 +1375,14 @@ export default function RekonsiliasiOpnamePage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab("COCOK")}
+                  onClick={() => setActiveTab("SESUAI")}
                   className={`px-3 py-1.5 rounded-full text-xs font-bold transition ${
-                    activeTab === "COCOK"
+                    activeTab === "SESUAI"
                       ? "bg-emerald-600 text-white"
                       : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                   }`}
                 >
-                  Cocok ({counts.cocok})
+                  Sesuai ({counts.sesuai})
                 </button>
                 <button
                   type="button"
@@ -1415,7 +1415,7 @@ export default function RekonsiliasiOpnamePage() {
                   type="text"
                   value={itemSearch}
                   onChange={(e) => setItemSearch(e.target.value)}
-                  placeholder="Cari kode / nama barang..."
+                  placeholder="Cari nama barang..."
                   className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:border-teal-500"
                 />
               </div>
@@ -1432,7 +1432,6 @@ export default function RekonsiliasiOpnamePage() {
                     <thead>
                       <tr className="bg-slate-50 text-slate-500 border-b border-slate-200 text-[11px] uppercase">
                         <th className="py-2.5 px-3 w-10 text-center">NO</th>
-                        <th className="py-2.5 px-3">KODE</th>
                         <th className="py-2.5 px-3">NAMA BARANG</th>
                         <th className="py-2.5 px-3 text-center">SAT</th>
                         <th className="py-2.5 px-3 text-right">HPP (RP)</th>
@@ -1447,11 +1446,14 @@ export default function RekonsiliasiOpnamePage() {
                           SELISIH (RP)
                         </th>
                         <th className="py-2.5 px-3 text-center">STATUS</th>
+                        <th className="py-2.5 px-3 text-center w-20 border-l border-slate-200">
+                          ACC
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {filteredRows.map((row, idx) => {
-                        const isDiff = row.status !== "COCOK";
+                        const isDiff = row.status !== "SESUAI";
                         return (
                           <tr
                             key={row.kd_br}
@@ -1463,9 +1465,6 @@ export default function RekonsiliasiOpnamePage() {
                           >
                             <td className="py-2.5 px-3 text-center text-slate-400 font-mono">
                               {idx + 1}
-                            </td>
-                            <td className="py-2.5 px-3 font-mono font-bold text-slate-800">
-                              {row.kd_br}
                             </td>
                             <td className="py-2.5 px-3 font-semibold text-slate-800">
                               {row.nama_br}
@@ -1503,6 +1502,7 @@ export default function RekonsiliasiOpnamePage() {
                             <td className="py-2.5 px-3 text-center">
                               {renderStatusBadge(row.status)}
                             </td>
+                            <td className="py-2.5 px-3 text-center border-l border-slate-100"></td>
                           </tr>
                         );
                       })}
@@ -1512,7 +1512,7 @@ export default function RekonsiliasiOpnamePage() {
 
                 <div className="md:hidden divide-y divide-slate-100">
                   {filteredRows.map((row, idx) => {
-                    const isDiff = row.status !== "COCOK";
+                    const isDiff = row.status !== "SESUAI";
                     return (
                       <div
                         key={row.kd_br}
@@ -1523,7 +1523,7 @@ export default function RekonsiliasiOpnamePage() {
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="text-[10px] font-mono text-slate-500">
-                              #{idx + 1} • {row.kd_br} • HPP: Rp{" "}
+                              #{idx + 1} • HPP: Rp{" "}
                               {row.hpp.toLocaleString("id-ID")}
                             </p>
                             <p className="font-extrabold text-slate-900 text-xs leading-snug">
