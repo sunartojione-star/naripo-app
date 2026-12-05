@@ -302,6 +302,14 @@ export default function RekonsiliasiOpnamePage() {
         return;
       }
 
+      const serverErrors: string[] = [];
+      if (!resP1.ok) {
+        serverErrors.push(`Proses 1 (/${P1_ENDPOINT}: HTTP ${resP1.status})`);
+      }
+      if (!resP2.ok) {
+        serverErrors.push(`Proses 2 (/${P2_ENDPOINT}: HTTP ${resP2.status})`);
+      }
+
       const jsonP1 = resP1.ok ? await resP1.json() : { data: [] };
       const jsonP2 = resP2.ok ? await resP2.json() : { data: [] };
 
@@ -359,6 +367,12 @@ export default function RekonsiliasiOpnamePage() {
 
       setBookOptions(sorted);
 
+      if (serverErrors.length > 0) {
+        setErrorMsg(
+          `Sebagian endpoint gagal dimuat: ${serverErrors.join(", ")}.`
+        );
+      }
+
       const queryBuku =
         typeof router.query.no_buku === "string"
           ? router.query.no_buku.trim()
@@ -400,7 +414,7 @@ export default function RekonsiliasiOpnamePage() {
       throw new Error("Sesi berakhir, silakan login ulang.");
     }
     if (!checkRes.ok) {
-      return { header: null, details: [] };
+      throw new Error(`/${endpoint} gagal (HTTP ${checkRes.status})`);
     }
 
     const checkJson = await checkRes.json();
@@ -421,15 +435,29 @@ export default function RekonsiliasiOpnamePage() {
       return { header: null, details: [] };
     }
 
-    const detailRes = await fetch(
-      `${apiUrl}/${endpoint}/${encodeURIComponent(noBuku)}/details`,
-      { headers }
-    );
+    // Jika no_buku mengandung '/', utamakan query param agar tidak kena 404 di Nginx/Laravel
+    const hasSlash = noBuku.includes("/");
+    const primaryUrl = hasSlash
+      ? `${apiUrl}/${endpoint}/details?no_buku=${encodeURIComponent(noBuku)}`
+      : `${apiUrl}/${endpoint}/${encodeURIComponent(noBuku)}/details`;
+    const fallbackUrl = hasSlash
+      ? `${apiUrl}/${endpoint}/${encodeURIComponent(noBuku)}/details`
+      : `${apiUrl}/${endpoint}/details?no_buku=${encodeURIComponent(noBuku)}`;
+
+    let detailRes = await fetch(primaryUrl, { headers });
+    if (!detailRes.ok && detailRes.status === 404) {
+      detailRes = await fetch(fallbackUrl, { headers });
+    }
 
     if (!detailRes.ok) {
+      const embeddedDetails = Array.isArray(matched?.details)
+        ? matched.details
+        : Array.isArray(matched?.detail)
+        ? matched.detail
+        : [];
       return {
         header: normalizeHeader(matched),
-        details: [],
+        details: normalizeDetails(embeddedDetails),
       };
     }
 
@@ -461,17 +489,40 @@ export default function RekonsiliasiOpnamePage() {
     setShowBookPopup(false);
 
     try {
-      const [p1, p2] = await Promise.all([
+      const [resP1, resP2] = await Promise.allSettled([
         fetchStageData(P1_ENDPOINT, noBuku),
         fetchStageData(P2_ENDPOINT, noBuku),
       ]);
+
+      const p1 =
+        resP1.status === "fulfilled"
+          ? resP1.value
+          : { header: null, details: [] };
+      const p2 =
+        resP2.status === "fulfilled"
+          ? resP2.value
+          : { header: null, details: [] };
 
       setHeaderP1(p1.header);
       setDetailsP1(p1.details);
       setHeaderP2(p2.header);
       setDetailsP2(p2.details);
 
-      if (!p1.header && !p2.header) {
+      const stageErrors: string[] = [];
+      if (resP1.status === "rejected") {
+        stageErrors.push(
+          `Proses 1: ${resP1.reason?.message || "Gagal mengambil data"}`
+        );
+      }
+      if (resP2.status === "rejected") {
+        stageErrors.push(
+          `Proses 2: ${resP2.reason?.message || "Gagal mengambil data"}`
+        );
+      }
+
+      if (stageErrors.length > 0) {
+        setErrorMsg(stageErrors.join(" | "));
+      } else if (!p1.header && !p2.header) {
         setErrorMsg(
           `Data No. Buku "${noBuku}" tidak ditemukan di Proses 1 maupun Proses 2.`
         );
@@ -751,7 +802,7 @@ export default function RekonsiliasiOpnamePage() {
             </div>
             <div>
               <strong>Dicetak:</strong> ${getTodayDDMMYYYY()} &nbsp;|&nbsp;
-              <strong>Total Item:</strong> ${counts.total} (sesuai: ${counts.sesuai}, <span style="color:#b91c1c;">Selisih: ${counts.selisih}</span>)
+              <strong>Total Item:</strong> ${counts.total} (Sesuai: ${counts.sesuai}, <span style="color:#b91c1c;">Selisih: ${counts.selisih}</span>)
             </div>
           </div>
 
@@ -1121,7 +1172,7 @@ export default function RekonsiliasiOpnamePage() {
                                 {b.no_buku}
                               </p>
                               <p className="text-[10px] text-slate-500">
-                                Tgl P1: {formatDateDDMMYYYY(b.tglP1)}
+                                Tgl: {formatDateDDMMYYYY(b.tglP1 || b.tglP2)}
                               </p>
                             </div>
                             {b.hasP1 && b.hasP2 ? (

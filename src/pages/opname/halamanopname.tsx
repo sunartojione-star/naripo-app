@@ -1,3 +1,4 @@
+// src/pages/opname/halamanopname.tsx
 "use client";
 
 import { useState, useEffect, useRef } from "react";
@@ -604,7 +605,7 @@ export default function HalamanOpname() {
     focusQuickInput();
   };
 
-  // Muat detail buku dari /master-opname/{no_buku}/details
+  // Muat detail buku dari /master-opname/details?no_buku=... (aman untuk '/' seperti BK CCC 06/12/2026)
   const handleSelectBookForEdit = async (book: SavedOpnameSummary) => {
     if (opnameStage !== 2) return;
     const token =
@@ -613,15 +614,31 @@ export default function HalamanOpname() {
 
     setLoadingEditDetails(true);
     try {
-      const res = await fetch(
-        `${apiUrl}/master-opname/${encodeURIComponent(book.no_buku)}/details`,
-        {
-          headers: {
-            Accept: "application/json",
-            Authorization: `Bearer ${token}`,
-          },
+      const headers = {
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+      };
+      const hasSlash = book.no_buku.includes("/");
+      const queryUrl = `${apiUrl}/master-opname/details?no_buku=${encodeURIComponent(
+        book.no_buku
+      )}`;
+      const pathUrl = `${apiUrl}/master-opname/${encodeURIComponent(
+        book.no_buku
+      )}/details`;
+
+      let res: Response;
+      try {
+        res = await fetch(hasSlash ? queryUrl : pathUrl, { headers });
+        if (!res.ok && res.status === 404) {
+          res = await fetch(hasSlash ? pathUrl : queryUrl, { headers });
         }
-      );
+      } catch (primaryErr) {
+        if (!hasSlash) {
+          res = await fetch(queryUrl, { headers });
+        } else {
+          throw primaryErr;
+        }
+      }
 
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
@@ -630,7 +647,7 @@ export default function HalamanOpname() {
           title: "Gagal Memuat Data",
           message:
             json?.message ||
-            `Gagal mengambil detail opname No. Buku "${book.no_buku}".`,
+            `Gagal mengambil detail opname No. Buku "${book.no_buku}" (HTTP ${res.status}).`,
         });
         return;
       }
@@ -684,7 +701,8 @@ export default function HalamanOpname() {
       setSaveFeedbackModal({
         type: "error",
         title: "Gagal Memuat Data",
-        message: "Terjadi kesalahan koneksi saat mengambil detail opname.",
+        message:
+          "Koneksi/CORS terblokir saat mengambil detail opname (pastikan backend mendukung endpoint ?no_buku= untuk nomor buku yang memakai '/').",
       });
     } finally {
       setLoadingEditDetails(false);
@@ -1362,12 +1380,21 @@ export default function HalamanOpname() {
       };
 
       const endpoint = getStageEndpoint(opnameStage);
+      const hasSlash = cleanNoBuku.includes("/");
+      const editQueryUrl = `${apiUrl}/master-opname?no_buku=${encodeURIComponent(
+        cleanNoBuku
+      )}`;
+      const editPathUrl = `${apiUrl}/master-opname/${encodeURIComponent(
+        cleanNoBuku
+      )}`;
       const url = isEdit
-        ? `${apiUrl}/master-opname/${encodeURIComponent(cleanNoBuku)}`
+        ? hasSlash
+          ? editQueryUrl
+          : editPathUrl
         : `${apiUrl}/${endpoint}`;
       const method = isEdit ? "PUT" : "POST";
 
-      const res = await fetch(url, {
+      const reqInit: RequestInit = {
         method,
         headers: {
           "Content-Type": "application/json",
@@ -1375,7 +1402,21 @@ export default function HalamanOpname() {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify(payload),
-      });
+      };
+
+      let res: Response;
+      try {
+        res = await fetch(url, reqInit);
+        if (isEdit && !res.ok && res.status === 404) {
+          res = await fetch(hasSlash ? editPathUrl : editQueryUrl, reqInit);
+        }
+      } catch (primaryErr) {
+        if (isEdit && !hasSlash) {
+          res = await fetch(editQueryUrl, reqInit);
+        } else {
+          throw primaryErr;
+        }
+      }
 
       const result = await res.json().catch(() => null);
 
