@@ -1762,17 +1762,16 @@ export default function HalamanOpname() {
                             {normalizedNoBuku}
                           </option>
                         )}
-                        {p1BookOptions.map((opt) => (
-                          <option
-                            key={opt.no_buku}
-                            value={opt.no_buku}
-                            disabled={opt.alreadyInP2}
-                          >
-                            {opt.no_buku}
-                            {opt.tgl ? ` (${opt.tgl})` : ""}
-                            {opt.alreadyInP2 ? " — ✓ Sudah di P2" : ""}
-                          </option>
-                        ))}
+                       {p1BookOptions.map((opt) => (
+                        <option
+                           key={opt.no_buku}
+                           value={opt.no_buku}
+                           disabled={opt.alreadyInP2}
+                      >
+                           {opt.no_buku}
+                           {opt.alreadyInP2 ? " — ✓ Sudah di P2" : ""}
+                   </option>
+                  ))}
                         <option value="__MANUAL__">
                           ✎ Ketik No Buku Manual...
                         </option>
