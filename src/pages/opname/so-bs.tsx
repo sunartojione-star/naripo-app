@@ -29,10 +29,13 @@ interface BarangBs {
   kd_bs?: string;
   kd_br?: string;
   nama?: string;
+  NAMA?: string;
   nama_bs?: string;
+  NAMA_BS?: string;
   nama_br?: string;
   merk?: string;
   satuan?: string;
+  SATUAN?: string;
   nilai_anggota?: number | string;
   nilai_pcs?: number | string;
   nilai_sp?: number | string;
@@ -122,7 +125,7 @@ const getBsCode = (b: BarangBs): string =>
   String(b.kd_bs || b.kd_br || "").trim().toUpperCase();
 
 const getBsName = (b: BarangBs): string =>
-  String(b.nama_bs || b.nama || b.nama_br || "-").trim();
+  String(b.nama_bs || b.NAMA_BS || b.nama || b.NAMA || b.nama_br || "-").trim();
 
 const getBsHpp = (b: BarangBs): number => {
   const raw =
@@ -191,6 +194,7 @@ export default function SoBsPage() {
   );
   const quickAbortRef = useRef<AbortController | null>(null);
   const bsEndpointRef = useRef<string>("bs");
+  const bsMasterMapRef = useRef<Map<string, BarangBs>>(new Map());
   const hasInitialFocusedRef = useRef(false);
 
   // Quick Search / Barcode
@@ -580,6 +584,138 @@ export default function SoBsPage() {
     }
   };
 
+  // Lengkapi nama barang BS dari master /bs jika detail-opname-bs belum menyertakan nama
+  const resolveMissingBsNames = async (
+    list: DetailBsItem[]
+  ): Promise<DetailBsItem[]> => {
+    const getMissingCodes = (rows: DetailBsItem[]) =>
+      Array.from(
+        new Set(
+          rows
+            .filter(
+              (it) =>
+                (!it.nama_bs || it.nama_bs === "-") &&
+                !bsMasterMapRef.current.has(it.kd_bs)
+            )
+            .map((it) => it.kd_bs)
+        )
+      );
+
+    let missingCodes = getMissingCodes(list);
+
+    if (missingCodes.length > 0) {
+      const token =
+        localStorage.getItem("token") || localStorage.getItem("auth_token");
+      const headers: Record<string, string> = {
+        Accept: "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
+
+      const candidates = Array.from(
+        new Set([bsEndpointRef.current, "bs", "bsss"])
+      );
+      let activeSlug = bsEndpointRef.current;
+      let firstRes: Response | null = null;
+
+      for (const slug of candidates) {
+        const res = await fetch(`${apiUrl}/${slug}?page=1&limit=500`, {
+          headers,
+        });
+        if (res.status !== 404) {
+          activeSlug = slug;
+          bsEndpointRef.current = slug;
+          firstRes = res;
+          break;
+        }
+      }
+
+      if (firstRes && firstRes.ok) {
+        const firstJson = await firstRes.json().catch(() => null);
+        const firstRows: BarangBs[] = Array.isArray(firstJson)
+          ? firstJson
+          : Array.isArray(firstJson?.data)
+          ? firstJson.data
+          : [];
+        firstRows.forEach((b) => {
+          const code = getBsCode(b);
+          if (code) bsMasterMapRef.current.set(code, b);
+        });
+
+        const totalPages = Math.min(
+          Number(
+            firstJson?.pagination?.total_pages ??
+              firstJson?.meta?.last_page ??
+              firstJson?.last_page ??
+              1
+          ) || 1,
+          10
+        );
+
+        if (totalPages > 1 && getMissingCodes(list).length > 0) {
+          const pages = Array.from({ length: totalPages - 1 }, (_, i) => i + 2);
+          const rest = await Promise.all(
+            pages.map(async (page) => {
+              try {
+                const r = await fetch(
+                  `${apiUrl}/${activeSlug}?page=${page}&limit=500`,
+                  { headers }
+                );
+                if (!r.ok) return [];
+                const j = await r.json().catch(() => null);
+                return Array.isArray(j)
+                  ? j
+                  : Array.isArray(j?.data)
+                  ? j.data
+                  : [];
+              } catch {
+                return [];
+              }
+            })
+          );
+          rest.flat().forEach((b: BarangBs) => {
+            const code = getBsCode(b);
+            if (code) bsMasterMapRef.current.set(code, b);
+          });
+        }
+      }
+
+      // Fallback per kode jika masih ada yang belum ketemu
+      missingCodes = getMissingCodes(list);
+      for (let i = 0; i < missingCodes.length; i += 10) {
+        const batch = missingCodes.slice(i, i + 10);
+        await Promise.all(
+          batch.map(async (code) => {
+            try {
+              const found = await searchBarangBs(code);
+              const exact =
+                found.find((b) => getBsCode(b) === code) || found[0];
+              if (exact) {
+                bsMasterMapRef.current.set(code, exact);
+              }
+            } catch {}
+          })
+        );
+      }
+    }
+
+    return list.map((it) => {
+      const master = bsMasterMapRef.current.get(it.kd_bs);
+      if (!master) return it;
+      const resolvedName = getBsName(master);
+      return {
+        ...it,
+        nama_bs:
+          it.nama_bs && it.nama_bs !== "-"
+            ? it.nama_bs
+            : resolvedName || "-",
+        satuan:
+          it.satuan && it.satuan !== "-"
+            ? it.satuan
+            : String(master.satuan || master.SATUAN || "PCS").trim(),
+      };
+    });
+  };
+
   // Ambil detail item dari server untuk Preview Riwayat atau Edit
   const fetchBookDetailItems = async (
     targetNoBuku: string
@@ -602,23 +738,43 @@ export default function SoBsPage() {
       ? json
       : [];
 
-    return rawDetails.map((d: any, idx: number) => {
+    const mapped: DetailBsItem[] = rawDetails.map((d: any, idx: number) => {
       const hppVal = Number(d?.nilai ?? d?.hpp ?? d?.harga ?? 0) || 0;
       const qtyVal = Number(d?.qty ?? d?.QTY ?? 0) || 0;
       const subVal =
         Number(d?.subtotal ?? d?.sub_total ?? hppVal * qtyVal) || 0;
+      const rawName = String(
+        d?.nama_bs ??
+          d?.NAMA_BS ??
+          d?.nama_barang ??
+          d?.nm_bs ??
+          d?.bs?.nama_bs ??
+          d?.bs?.nama ??
+          d?.bs?.NAMA ??
+          d?.barang_bs?.nama ??
+          d?.barang?.nama ??
+          d?.nama ??
+          d?.NAMA ??
+          d?.nama_br ??
+          ""
+      ).trim();
+
       return {
         no_urut: idx + 1,
-        kd_bs: String(d?.kd_bs || d?.kd_br || "").trim().toUpperCase(),
-        nama_bs: String(
-          d?.nama_bs || d?.bs?.nama || d?.nama || d?.nama_br || "-"
+        kd_bs: String(d?.kd_bs || d?.KD_BS || d?.kd_br || "")
+          .trim()
+          .toUpperCase(),
+        nama_bs: rawName || "-",
+        satuan: String(
+          d?.satuan || d?.SATUAN || d?.bs?.satuan || "PCS"
         ).trim(),
-        satuan: String(d?.satuan || d?.bs?.satuan || "PCS").trim(),
         hpp: hppVal,
         qty: qtyVal,
         sub_total: subVal,
       };
     });
+
+    return resolveMissingBsNames(mapped);
   };
 
   // Buka Preview Detail Riwayat (hanya lihat tanpa mengubah mode edit)
@@ -714,14 +870,19 @@ export default function SoBsPage() {
     if (quickSearchTimerRef.current) clearTimeout(quickSearchTimerRef.current);
     quickAbortRef.current?.abort();
 
+    const code = getBsCode(barang);
+    if (code) {
+      bsMasterMapRef.current.set(code, barang);
+    }
+
     const targetIndex = items.length;
     const hpp = getBsHpp(barang);
 
     const newItem: DetailBsItem = {
       no_urut: targetIndex + 1,
-      kd_bs: getBsCode(barang),
+      kd_bs: code,
       nama_bs: getBsName(barang),
-      satuan: String(barang.satuan || "PCS").trim(),
+      satuan: String(barang.satuan || barang.SATUAN || "PCS").trim(),
       hpp,
       qty: 1,
       sub_total: hpp,
@@ -805,6 +966,10 @@ export default function SoBsPage() {
     );
 
     if (totalPages <= 1) {
+      firstList.forEach((b) => {
+        const c = getBsCode(b);
+        if (c) bsMasterMapRef.current.set(c, b);
+      });
       return firstList;
     }
 
@@ -841,6 +1006,7 @@ export default function SoBsPage() {
       const key = getBsCode(b);
       if (!key || seen.has(key)) return false;
       seen.add(key);
+      bsMasterMapRef.current.set(key, b);
       return true;
     });
   };
@@ -1993,7 +2159,7 @@ export default function SoBsPage() {
                           <div className="text-[10px] sm:text-xs text-slate-500">
                             Sat:{" "}
                             <span className="font-semibold">
-                              {b.satuan || "PCS"}
+                              {b.satuan || b.SATUAN || "PCS"}
                             </span>
                           </div>
                           <div className="text-orange-700 font-mono text-xs sm:text-sm font-bold">

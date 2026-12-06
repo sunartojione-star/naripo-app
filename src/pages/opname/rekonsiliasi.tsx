@@ -58,6 +58,9 @@ const P1_ENDPOINT = "master-opname-2";
 const P2_ENDPOINT = "master-opname";
 
 function normalizeRole(u: any): string {
+  if (Number(u?.level_user) === 1 || u?.is_admin === true || u?.is_admin === 1) {
+    return "admin";
+  }
   const raw = String(
     u?.role || u?.Hak || u?.hak || u?.level_user || u?.level || ""
   )
@@ -723,6 +726,7 @@ export default function RekonsiliasiOpnamePage() {
   };
 
   // Cetak PDF Bersih seperti Faktur Penjualan (tanpa navbar & bottom bar)
+// Cetak PDF Bersih seperti Faktur Penjualan (tanpa navbar & bottom bar)
   const handlePrintPDF = () => {
     if (filteredRows.length === 0) return;
     const printWin = window.open("", "_blank", "width=950,height=950");
@@ -734,6 +738,13 @@ export default function RekonsiliasiOpnamePage() {
       });
       return;
     }
+
+    const escapeHtml = (val: string | number) =>
+      String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
 
     const rowsHtml = filteredRows
       .map((row, idx) => {
@@ -751,14 +762,14 @@ export default function RekonsiliasiOpnamePage() {
         return `
           <tr style="${rowStyle}">
             <td style="text-align:center;">${idx + 1}</td>
-            <td>${row.nama_br}</td>
-            <td style="text-align:center;">${row.satuan}</td>
+            <td>${escapeHtml(row.nama_br)}</td>
+            <td style="text-align:center;">${escapeHtml(row.satuan)}</td>
             <td style="text-align:right;">${row.hpp.toLocaleString("id-ID")}</td>
             <td style="text-align:right;">${row.qtyP1}</td>
             <td style="text-align:right;">${row.qtyP2}</td>
             <td style="text-align:right;">${selisihStr}</td>
             <td style="text-align:right;">${selisihRpStr}</td>
-            <td style="text-align:center;">${row.status}</td>
+            <td style="text-align:center;">${escapeHtml(row.status)}</td>
             <td style="text-align:center;border-left:1px solid #cbd5e1;"></td>
           </tr>
         `;
@@ -770,11 +781,11 @@ export default function RekonsiliasiOpnamePage() {
       <html>
         <head>
           <meta charset="utf-8" />
-          <title>Cek Analisa Opname - ${selectedNoBuku || "OPNAME"}</title>
+          <title>Cek Analisa Opname - ${escapeHtml(selectedNoBuku || "OPNAME")}</title>
           <style>
             * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
             body { font-family: Arial, Helvetica, sans-serif; color: #111827; padding: 20px; font-size: 11px; margin: 0; }
-            .bismillah { text-align: center; font-size: 18px; font-weight: 700; margin-bottom: 4px; direction: rtl; }
+            .bismillah { text-align: center; font-size: 13px; font-weight: 700; font-style: italic; letter-spacing: 0.3px; margin-bottom: 4px; color: #0f172a; }
             .brand { text-align: center; font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 3px; }
             .title { text-align: center; font-size: 15px; font-weight: 700; letter-spacing: 0.4px; margin-bottom: 10px; }
             .meta-top { display: flex; justify-content: space-between; border-top: 2px solid #0f172a; border-bottom: 1px solid #cbd5e1; padding: 6px 0; margin-bottom: 10px; font-size: 11px; }
@@ -791,14 +802,14 @@ export default function RekonsiliasiOpnamePage() {
           </style>
         </head>
         <body>
-          <div class="bismillah">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</div>
-          <div class="brand">KOPERASI NIAGA ABADI • ${branchSubtitle}</div>
+          <div class="bismillah">Bismillahirrahmanirrahim</div>
+          <div class="brand">KOPERASI NIAGA ABADI • ${escapeHtml(branchSubtitle)}</div>
           <div class="title">LAPORAN CEK ANALISA STOK OPNAME (PROSES 1 VS 2)</div>
 
           <div class="meta-top">
             <div>
-              <strong>No. Buku:</strong> ${selectedNoBuku || "-"} &nbsp;|&nbsp;
-              <strong>Filter:</strong> ${activeTab}
+              <strong>No. Buku:</strong> ${escapeHtml(selectedNoBuku || "-")} &nbsp;|&nbsp;
+              <strong>Filter:</strong> ${escapeHtml(activeTab)}
             </div>
             <div>
               <strong>Dicetak:</strong> ${getTodayDDMMYYYY()} &nbsp;|&nbsp;
@@ -808,20 +819,20 @@ export default function RekonsiliasiOpnamePage() {
 
           <div class="p-grid">
             <div class="p-box">
-              <div class="p-title">Proses 1 (${headerP1 ? headerP1.status : "Belum Ada"})</div>
+              <div class="p-title">Proses 1 (${escapeHtml(headerP1 ? headerP1.status : "Belum Ada")})</div>
               ${
                 headerP1
                   ? `<div>Tanggal: <strong>${formatDateDDMMYYYY(headerP1.tgl_opname)}</strong></div>
-                     <div>Penulis: <strong>${headerP1.penulis}</strong> | Penghitung: <strong>${headerP1.penghitung}</strong> | Pengawas: <strong>${headerP1.pengawas}</strong></div>`
+                     <div>Penulis: <strong>${escapeHtml(headerP1.penulis)}</strong> | Penghitung: <strong>${escapeHtml(headerP1.penghitung)}</strong> | Pengawas: <strong>${escapeHtml(headerP1.pengawas)}</strong></div>`
                   : `<div style="color:#64748b;font-style:italic;">Belum ada data Proses 1</div>`
               }
             </div>
             <div class="p-box">
-              <div class="p-title">Proses 2 (${headerP2 ? headerP2.status : "Belum Ada"})</div>
+              <div class="p-title">Proses 2 (${escapeHtml(headerP2 ? headerP2.status : "Belum Ada")})</div>
               ${
                 headerP2
                   ? `<div>Tanggal: <strong>${formatDateDDMMYYYY(headerP2.tgl_opname)}</strong></div>
-                     <div>Penulis: <strong>${headerP2.penulis}</strong> | Penghitung: <strong>${headerP2.penghitung}</strong> | Pengawas: <strong>${headerP2.pengawas}</strong></div>`
+                     <div>Penulis: <strong>${escapeHtml(headerP2.penulis)}</strong> | Penghitung: <strong>${escapeHtml(headerP2.penghitung)}</strong> | Pengawas: <strong>${escapeHtml(headerP2.pengawas)}</strong></div>`
                   : `<div style="color:#64748b;font-style:italic;">Belum ada data Proses 2</div>`
               }
             </div>

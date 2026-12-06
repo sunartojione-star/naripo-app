@@ -1519,6 +1519,70 @@ export default function HalamanOpname() {
     (o) => o.no_buku === normalizedNoBuku
   );
 
+  // Tema warna pembeda antara Proses 1 (Teal), Proses 2 (Indigo), dan Mode Edit (Amber)
+  const stageTheme = isEditMode
+    ? {
+        pageBg: "bg-amber-50/50 border-amber-200",
+        stickyBg: "bg-amber-50/95",
+        headerBorder: "border-amber-200 border-t-4 border-t-amber-500",
+        badgeClass: "bg-amber-100 text-amber-800 border-amber-300",
+        badgeText: "PROSES 2 • MODE EDIT",
+        formBorder: "border-amber-200",
+        inputFocus: "focus:border-amber-600",
+        scanBoxBorder: "border-amber-300",
+        scanIcon: "text-amber-600",
+        scanInputBorder:
+          "border-amber-500 focus:border-amber-600 focus:ring-amber-500/20",
+        cameraBtn:
+          "from-amber-600 to-orange-500 hover:from-amber-700 hover:to-orange-600",
+        accentText: "text-amber-700",
+        tableHeadBg: "bg-amber-50/90 text-amber-950",
+        totalBoxBorder: "border-amber-300",
+        totalText: "text-amber-700",
+        modalHeaderBg: "bg-amber-600",
+      }
+    : opnameStage === 1
+    ? {
+        pageBg: "bg-emerald-50/45 border-emerald-200",
+        stickyBg: "bg-emerald-50/95",
+        headerBorder: "border-emerald-200 border-t-4 border-t-teal-600",
+        badgeClass: "bg-teal-600 text-white border-teal-600",
+        badgeText: "PROSES 1 • HITUNG AWAL",
+        formBorder: "border-emerald-200",
+        inputFocus: "focus:border-teal-600",
+        scanBoxBorder: "border-teal-300",
+        scanIcon: "text-teal-600",
+        scanInputBorder:
+          "border-teal-500 focus:border-teal-600 focus:ring-teal-500/20",
+        cameraBtn:
+          "from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700",
+        accentText: "text-teal-700",
+        tableHeadBg: "bg-teal-50/80 text-teal-950",
+        totalBoxBorder: "border-teal-300",
+        totalText: "text-teal-700",
+        modalHeaderBg: "bg-teal-700",
+      }
+    : {
+        pageBg: "bg-indigo-50/55 border-indigo-200",
+        stickyBg: "bg-indigo-50/95",
+        headerBorder: "border-indigo-200 border-t-4 border-t-indigo-600",
+        badgeClass: "bg-indigo-600 text-white border-indigo-600",
+        badgeText: "PROSES 2 • HITUNG ULANG",
+        formBorder: "border-indigo-200",
+        inputFocus: "focus:border-indigo-600",
+        scanBoxBorder: "border-indigo-300",
+        scanIcon: "text-indigo-600",
+        scanInputBorder:
+          "border-indigo-500 focus:border-indigo-600 focus:ring-indigo-500/20",
+        cameraBtn:
+          "from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700",
+        accentText: "text-indigo-700",
+        tableHeadBg: "bg-indigo-50/90 text-indigo-950",
+        totalBoxBorder: "border-indigo-300",
+        totalText: "text-indigo-700",
+        modalHeaderBg: "bg-indigo-700",
+      };
+
   return (
     <Layout>
       <style jsx global>{`
@@ -1540,10 +1604,14 @@ export default function HalamanOpname() {
         }
       `}</style>
 
-      {/* TAMPILAN LAYAR NORMAL (TEMA TERANG) */}
-      <div className="no-print max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-6 pb-24 lg:pb-8 bg-slate-50 text-slate-800 rounded-2xl shadow-sm border border-slate-200 overflow-x-hidden">
+      {/* TAMPILAN LAYAR NORMAL (TEMA TERANG SESUAI PROSES 1 / PROSES 2 / EDIT) */}
+      <div
+        className={`no-print max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-6 pb-24 lg:pb-8 text-slate-800 rounded-2xl shadow-sm border overflow-x-hidden transition-colors duration-200 ${stageTheme.pageBg}`}
+      >
         {/* Header Title & Pemilih Proses 1 / Proses 2 + Mode Edit (Khusus Proses 2) */}
-        <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 mb-2.5 sm:mb-4 shadow-xs">
+        <div
+          className={`bg-white border rounded-xl p-3 sm:p-4 mb-2.5 sm:mb-4 shadow-xs ${stageTheme.headerBorder}`}
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
               <div
@@ -1562,22 +1630,26 @@ export default function HalamanOpname() {
                 )}
               </div>
               <div className="min-w-0">
-                <h1 className="text-base sm:text-xl font-bold tracking-wide text-slate-900 leading-tight truncate">
-                  {isEditMode
-                    ? `Edit Stok Opname (${editingNoBuku})`
-                    : "Proses Stok Opname Master"}
-                </h1>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-base sm:text-xl font-bold tracking-wide text-slate-900 leading-tight truncate">
+                    {isEditMode
+                      ? `Edit Stok Opname (${editingNoBuku})`
+                      : "Proses Stok Opname Master"}
+                  </h1>
+                  <span
+                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs font-extrabold tracking-wider border shadow-2xs ${stageTheme.badgeClass}`}
+                  >
+                    {stageTheme.badgeText}
+                  </span>
+                </div>
                 <p
-                  className={`text-[11px] sm:text-xs font-semibold tracking-wider ${
-                    isEditMode
-                      ? "text-amber-700"
-                      : opnameStage === 1
-                      ? "text-teal-700"
-                      : "text-indigo-700"
-                  }`}
+                  className={`text-[11px] sm:text-xs font-semibold tracking-wider mt-0.5 ${stageTheme.accentText}`}
                 >
-                  -BARANG • PROSES {opnameStage}
-                  {isEditMode ? " • MODE EDIT" : ""}-
+                  {opnameStage === 1
+                    ? "Tahap 1: Pencatatan & Penghitungan Awal Barang"
+                    : isEditMode
+                    ? `Mengubah Data Tersimpan Proses 2 (${editingNoBuku})`
+                    : "Tahap 2: Penghitungan Ulang & Verifikasi No Buku Proses 1"}
                 </p>
               </div>
             </div>
@@ -1588,24 +1660,34 @@ export default function HalamanOpname() {
                   type="button"
                   onClick={() => handleStageChange(1)}
                   disabled={loading || loadingEditDetails}
-                  className={`px-3 py-1 rounded-md text-[11px] sm:text-xs font-bold transition ${
+                  className={`px-3 py-1 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center gap-1.5 ${
                     opnameStage === 1
                       ? "bg-teal-600 text-white shadow-xs"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      opnameStage === 1 ? "bg-emerald-200" : "bg-teal-500"
+                    }`}
+                  ></span>
                   Proses 1
                 </button>
                 <button
                   type="button"
                   onClick={() => handleStageChange(2)}
                   disabled={loading || loadingEditDetails}
-                  className={`px-3 py-1 rounded-md text-[11px] sm:text-xs font-bold transition ${
+                  className={`px-3 py-1 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center gap-1.5 ${
                     opnameStage === 2
                       ? "bg-indigo-600 text-white shadow-xs"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      opnameStage === 2 ? "bg-indigo-200" : "bg-indigo-500"
+                    }`}
+                  ></span>
                   Proses 2
                 </button>
               </div>
@@ -1681,9 +1763,9 @@ export default function HalamanOpname() {
 
         {/* Banner Informasi Mode Edit */}
         {isEditMode && (
-          <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-xl px-3 py-2 mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="bg-amber-100/80 border border-amber-300 text-amber-950 rounded-xl px-3 py-2 mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2">
-              <FiInfo className="w-4 h-4 text-amber-600 shrink-0" />
+              <FiInfo className="w-4 h-4 text-amber-700 shrink-0" />
               <span>
                 Sedang mengedit data tersimpan{" "}
                 <strong className="font-mono">{editingNoBuku}</strong> (Proses
@@ -1694,14 +1776,14 @@ export default function HalamanOpname() {
               <button
                 type="button"
                 onClick={handleOpenEditMode}
-                className="text-amber-800 hover:text-amber-950 font-bold underline"
+                className="text-amber-900 hover:text-amber-950 font-bold underline"
               >
                 Ganti No. Buku
               </button>
               <button
                 type="button"
                 onClick={handleSwitchToCreateMode}
-                className="text-slate-600 hover:text-slate-900 font-semibold"
+                className="text-slate-700 hover:text-slate-900 font-semibold"
               >
                 Kembali ke Input Baru
               </button>
@@ -1710,8 +1792,12 @@ export default function HalamanOpname() {
         )}
 
         {/* STICKY WRAPPER: FORM HEADER + SCAN BARCODE */}
-        <div className="sticky top-14 sm:top-16 z-30 bg-slate-50/95 backdrop-blur-xs pt-1 pb-2 -mx-2 px-2 sm:-mx-4 sm:px-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 sm:gap-5 bg-white p-2.5 sm:p-4 rounded-xl border border-slate-200 mb-2 sm:mb-3 shadow-xs">
+        <div
+          className={`sticky top-14 sm:top-16 z-30 backdrop-blur-xs pt-1 pb-2 -mx-2 px-2 sm:-mx-4 sm:px-4 transition-colors duration-200 ${stageTheme.stickyBg}`}
+        >
+          <div
+            className={`grid grid-cols-1 md:grid-cols-2 gap-1.5 sm:gap-5 bg-white p-2.5 sm:p-4 rounded-xl border mb-2 sm:mb-3 shadow-xs ${stageTheme.formBorder}`}
+          >
             <div className="space-y-1.5 sm:space-y-3 min-w-0">
               <div>
                 <div className="flex items-center gap-2 sm:gap-4">
@@ -1802,7 +1888,7 @@ export default function HalamanOpname() {
                             ? "bg-amber-50/70 border-amber-300 text-amber-950 cursor-not-allowed"
                             : noBukuExists
                             ? "bg-red-50/50 border-red-500 focus:border-red-500 text-slate-900"
-                            : "bg-slate-50 border-slate-300 focus:border-teal-600 focus:bg-white text-slate-900"
+                            : `bg-slate-50 border-slate-300 ${stageTheme.inputFocus} focus:bg-white text-slate-900`
                         }`}
                       />
                     </div>
@@ -1847,7 +1933,7 @@ export default function HalamanOpname() {
                   type="date"
                   value={tanggal}
                   onChange={(e) => setTanggal(e.target.value)}
-                  className="flex-1 min-w-0 w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-teal-600 focus:bg-white text-slate-900"
+                  className={`flex-1 min-w-0 w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:bg-white text-slate-900 ${stageTheme.inputFocus}`}
                 />
               </div>
               <div className="flex items-center gap-2 sm:gap-4">
@@ -1861,7 +1947,7 @@ export default function HalamanOpname() {
                   value={penulis}
                   onChange={(e) => setPenulis(e.target.value)}
                   placeholder="NAMA PENULIS..."
-                  className="flex-1 min-w-0 w-full uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-teal-600 focus:bg-white text-slate-900 font-medium"
+                  className={`flex-1 min-w-0 w-full uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:bg-white text-slate-900 font-medium ${stageTheme.inputFocus}`}
                 />
               </div>
             </div>
@@ -1878,7 +1964,7 @@ export default function HalamanOpname() {
                   value={penghitung}
                   onChange={(e) => setPenghitung(e.target.value)}
                   placeholder="NAMA PENGHITUNG..."
-                  className="flex-1 min-w-0 w-full uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-teal-600 focus:bg-white text-slate-900 font-medium"
+                  className={`flex-1 min-w-0 w-full uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:bg-white text-slate-900 font-medium ${stageTheme.inputFocus}`}
                 />
               </div>
               <div className="flex items-center gap-2 sm:gap-4">
@@ -1892,17 +1978,21 @@ export default function HalamanOpname() {
                   value={pengawas}
                   onChange={(e) => setPengawas(e.target.value)}
                   placeholder="NAMA PENGAWAS..."
-                  className="flex-1 min-w-0 w-full uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-teal-600 focus:bg-white text-slate-900 font-medium"
+                  className={`flex-1 min-w-0 w-full uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:bg-white text-slate-900 font-medium ${stageTheme.inputFocus}`}
                 />
               </div>
             </div>
           </div>
 
           {/* SCAN BARCODE */}
-          <div className="relative bg-white p-2 sm:p-3 rounded-xl border border-teal-200 shadow-sm">
+          <div
+            className={`relative bg-white p-2 sm:p-3 rounded-xl border shadow-sm ${stageTheme.scanBoxBorder}`}
+          >
             <div className="flex items-center gap-2">
               <div className="relative flex-1 min-w-0">
-                <FiSearch className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-teal-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <FiSearch
+                  className={`w-3.5 h-3.5 sm:w-4 sm:h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${stageTheme.scanIcon}`}
+                />
                 <input
                   ref={quickInputRef}
                   type="text"
@@ -1910,8 +2000,8 @@ export default function HalamanOpname() {
                   value={quickKeyword}
                   onChange={(e) => handleQuickSearchChange(e.target.value)}
                   onKeyDown={handleQuickSearchKeyDown}
-                  placeholder="Scan Barcode / Ketik Nama Barang (↑↓ / PgUp PgDn)"
-                  className="w-full bg-slate-50 border-2 border-teal-500 rounded-lg pl-8 sm:pl-9 pr-8 py-1.5 sm:py-2 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20"
+                  placeholder={`Scan Barcode / Ketik Nama Barang (Proses ${opnameStage})`}
+                  className={`w-full bg-slate-50 border-2 rounded-lg pl-8 sm:pl-9 pr-8 py-1.5 sm:py-2 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 ${stageTheme.scanInputBorder}`}
                 />
                 {quickKeyword && (
                   <button
@@ -1931,7 +2021,7 @@ export default function HalamanOpname() {
               <button
                 type="button"
                 onClick={startCamera}
-                className="bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white px-3 py-1.5 sm:py-2 rounded-lg font-bold flex items-center gap-1.5 shadow-xs active:scale-95 transition shrink-0 text-xs sm:text-sm"
+                className={`bg-gradient-to-r text-white px-3 py-1.5 sm:py-2 rounded-lg font-bold flex items-center gap-1.5 shadow-xs active:scale-95 transition shrink-0 text-xs sm:text-sm ${stageTheme.cameraBtn}`}
                 title="Buka Kamera Barcode Scanner (HP)"
               >
                 <FiCamera className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -1947,7 +2037,7 @@ export default function HalamanOpname() {
             Daftar Barang Dihitung (Proses {opnameStage}
             {isEditMode ? ` • Edit ${editingNoBuku}` : ""})
           </span>
-          <span className="font-bold text-teal-700">
+          <span className={`font-bold ${stageTheme.accentText}`}>
             {items.length} Item ({formatAngka(totalQty)} Qty)
           </span>
         </div>
@@ -1955,7 +2045,9 @@ export default function HalamanOpname() {
         {/* TAMPILAN HP: Daftar Kartu Opname */}
         <div className="md:hidden space-y-2 mb-4">
           {items.length === 0 ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 text-center text-xs text-slate-500">
+            <div
+              className={`rounded-xl border bg-white p-5 text-center text-xs text-slate-500 ${stageTheme.formBorder}`}
+            >
               Belum ada barang. Scan barcode atau ketik nama/kode di atas.
             </div>
           ) : (
@@ -1963,12 +2055,12 @@ export default function HalamanOpname() {
               <div
                 key={`m-${item.kd_br}-${idx}`}
                 onClick={() => handleOpenActionModal(idx)}
-                className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-2 shadow-xs active:bg-slate-50"
+                className={`rounded-xl border bg-white p-2.5 space-y-2 shadow-xs active:bg-slate-50 ${stageTheme.formBorder}`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 text-[10px] font-mono">
-                      <span className="font-bold text-teal-700">
+                      <span className={`font-bold ${stageTheme.accentText}`}>
                         #{idx + 1}
                       </span>
                       <span className="text-blue-700 font-semibold">
@@ -2058,11 +2150,11 @@ export default function HalamanOpname() {
         <div
           ref={tableContainerRef}
           tabIndex={0}
-          className="hidden md:block overflow-x-auto border border-slate-200 bg-white rounded-xl mb-4 max-h-[550px] overflow-y-auto focus:outline-none shadow-xs"
+          className={`hidden md:block overflow-x-auto border bg-white rounded-xl mb-4 max-h-[550px] overflow-y-auto focus:outline-none shadow-xs ${stageTheme.formBorder}`}
         >
           <table className="w-full text-left border-collapse text-xs md:text-sm">
             <thead className="sticky top-0 z-10">
-              <tr className="bg-slate-100 text-slate-700">
+              <tr className={stageTheme.tableHeadBg}>
                 <th className="p-2.5 border-b border-r border-slate-200 w-14 text-center">
                   NO
                 </th>
@@ -2101,9 +2193,11 @@ export default function HalamanOpname() {
                   <tr
                     key={`${item.kd_br}-${idx}`}
                     onClick={() => handleOpenActionModal(idx)}
-                    className="hover:bg-teal-50/50 cursor-pointer transition-colors border-b border-slate-100"
+                    className="hover:bg-slate-50 cursor-pointer transition-colors border-b border-slate-100"
                   >
-                    <td className="p-2 border-r border-slate-100 text-center bg-slate-50 text-teal-700 font-bold">
+                    <td
+                      className={`p-2 border-r border-slate-100 text-center bg-slate-50 font-bold ${stageTheme.accentText}`}
+                    >
                       {idx + 1}
                     </td>
                     <td
@@ -2204,14 +2298,18 @@ export default function HalamanOpname() {
               type="text"
               value={catatan}
               onChange={(e) => setCatatan(e.target.value)}
-              className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs sm:text-sm focus:outline-none focus:border-teal-600 text-slate-900"
+              className={`w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs sm:text-sm focus:outline-none text-slate-900 ${stageTheme.inputFocus}`}
             />
           </div>
-          <div className="bg-white border-2 border-teal-200 p-2.5 sm:p-4 rounded-xl text-right shadow-xs">
+          <div
+            className={`bg-white border-2 p-2.5 sm:p-4 rounded-xl text-right shadow-xs ${stageTheme.totalBoxBorder}`}
+          >
             <span className="text-[10px] sm:text-xs text-slate-500 font-bold block mb-0.5">
               {items.length} ITEM ({formatAngka(totalQty)} QTY) • GRAND TOTAL (Rp) :
             </span>
-            <span className="text-xl sm:text-3xl font-extrabold text-teal-700 font-mono">
+            <span
+              className={`text-xl sm:text-3xl font-extrabold font-mono ${stageTheme.totalText}`}
+            >
               {formatAngka(grandTotal)}
             </span>
           </div>
@@ -2275,14 +2373,16 @@ export default function HalamanOpname() {
               className="w-full max-w-4xl h-[92dvh] sm:h-[86vh] bg-white border border-slate-200 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150"
             >
               {/* Header Modal Pencarian */}
-              <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 bg-teal-700 text-white flex items-center justify-between gap-2 shrink-0">
+              <div
+                className={`px-3.5 py-2.5 sm:px-4 sm:py-3 text-white flex items-center justify-between gap-2 shrink-0 ${stageTheme.modalHeaderBg}`}
+              >
                 <div className="flex items-center gap-2 min-w-0">
-                  <FiSearch className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-200 shrink-0" />
+                  <FiSearch className="w-4 h-4 sm:w-5 sm:h-5 text-white/80 shrink-0" />
                   <div className="min-w-0">
                     <h3 className="font-bold text-sm sm:text-base leading-tight truncate">
-                      Cari Barang Opname
+                      Cari Barang Opname (Proses {opnameStage})
                     </h3>
-                    <p className="text-[11px] text-teal-100">
+                    <p className="text-[11px] text-white/80">
                       {quickSearching
                         ? "Sedang mencari barang..."
                         : `Ditemukan ${quickResults.length} barang`}
@@ -2303,7 +2403,9 @@ export default function HalamanOpname() {
               <div className="p-2.5 sm:p-3 bg-slate-50 border-b border-slate-200 shrink-0">
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1 min-w-0">
-                    <FiSearch className="w-4 h-4 text-teal-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <FiSearch
+                      className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${stageTheme.scanIcon}`}
+                    />
                     <input
                       ref={modalQuickInputRef}
                       type="text"
@@ -2312,7 +2414,7 @@ export default function HalamanOpname() {
                       onChange={(e) => handleQuickSearchChange(e.target.value)}
                       onKeyDown={handleQuickSearchKeyDown}
                       placeholder="Ketik nama barang, kode, atau scan barcode..."
-                      className="w-full bg-white border-2 border-teal-500 rounded-xl pl-9 pr-9 py-2 sm:py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20"
+                      className={`w-full bg-white border-2 rounded-xl pl-9 pr-9 py-2 sm:py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${stageTheme.scanInputBorder}`}
                     />
                     {quickKeyword && (
                       <button
@@ -2336,7 +2438,7 @@ export default function HalamanOpname() {
                       setShowQuickDropdown(false);
                       startCamera();
                     }}
-                    className="bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl font-bold flex items-center gap-1.5 shadow-xs active:scale-95 transition shrink-0 text-xs sm:text-sm"
+                    className={`bg-gradient-to-r text-white px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl font-bold flex items-center gap-1.5 shadow-xs active:scale-95 transition shrink-0 text-xs sm:text-sm ${stageTheme.cameraBtn}`}
                     title="Buka Kamera Barcode Scanner"
                   >
                     <FiCamera className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -2566,13 +2668,7 @@ export default function HalamanOpname() {
           <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[70] p-4">
             <div className="bg-white border border-slate-200 w-full max-w-md rounded-2xl overflow-hidden shadow-2xl flex flex-col animate-in fade-in zoom-in-95 duration-150">
               <div
-                className={`p-4 text-white flex items-center justify-between ${
-                  isEditMode
-                    ? "bg-amber-600"
-                    : opnameStage === 1
-                    ? "bg-teal-700"
-                    : "bg-indigo-700"
-                }`}
+                className={`p-4 text-white flex items-center justify-between ${stageTheme.modalHeaderBg}`}
               >
                 <div className="flex items-center gap-2">
                   <FiSave className="w-5 h-5 text-emerald-200" />
@@ -2610,15 +2706,7 @@ export default function HalamanOpname() {
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5 text-xs">
                   <div className="flex justify-between gap-2">
                     <span className="text-slate-500">Tahap Opname</span>
-                    <span
-                      className={`font-bold ${
-                        isEditMode
-                          ? "text-amber-700"
-                          : opnameStage === 1
-                          ? "text-teal-700"
-                          : "text-indigo-700"
-                      }`}
-                    >
+                    <span className={`font-bold ${stageTheme.accentText}`}>
                       Proses {opnameStage} {isEditMode ? "(Edit)" : "(Baru)"}
                     </span>
                   </div>
@@ -2644,7 +2732,9 @@ export default function HalamanOpname() {
                     <span className="text-slate-600 font-semibold">
                       Grand Total
                     </span>
-                    <span className="font-extrabold text-teal-700 font-mono">
+                    <span
+                      className={`font-extrabold font-mono ${stageTheme.totalText}`}
+                    >
                       Rp {formatAngka(grandTotal)}
                     </span>
                   </div>
@@ -2729,14 +2819,16 @@ export default function HalamanOpname() {
         {showCameraModal && (
           <div className="fixed inset-0 bg-slate-900/75 flex items-center justify-center z-[60] p-4">
             <div className="bg-white border border-slate-200 w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl flex flex-col animate-in fade-in zoom-in-95 duration-150">
-              <div className="p-3 bg-teal-700 text-white flex items-center justify-between">
+              <div
+                className={`p-3 text-white flex items-center justify-between ${stageTheme.modalHeaderBg}`}
+              >
                 <div className="flex items-center gap-2 font-bold text-sm">
-                  <FiCamera className="text-emerald-300 w-4 h-4" />
+                  <FiCamera className="text-white/80 w-4 h-4" />
                   <span>Arahkan Kamera ke Barcode</span>
                 </div>
                 <button
                   onClick={stopCamera}
-                  className="text-teal-100 hover:text-white p-1"
+                  className="text-white/80 hover:text-white p-1"
                 >
                   <FiX className="w-5 h-5" />
                 </button>
@@ -2776,7 +2868,7 @@ export default function HalamanOpname() {
             <div className="bg-white border border-slate-200 w-full max-w-md rounded-2xl overflow-hidden shadow-2xl flex flex-col animate-in fade-in zoom-in-95 duration-150">
               <div className="p-4 bg-slate-100 border-b border-slate-200 flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <FiEdit2 className="text-teal-700 w-5 h-5" />
+                  <FiEdit2 className={`w-5 h-5 ${stageTheme.accentText}`} />
                   <h3 className="font-bold text-base text-slate-900">
                     Edit / Hapus Barang
                   </h3>
