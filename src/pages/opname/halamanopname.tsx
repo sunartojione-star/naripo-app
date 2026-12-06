@@ -138,7 +138,6 @@ export default function HalamanOpname() {
   // Mode Form: Input Baru (create) atau Edit Opname Tersimpan (khusus Proses 2 / master-opname)
   const [formMode, setFormMode] = useState<FormMode>("create");
   const [editingNoBuku, setEditingNoBuku] = useState<string | null>(null);
-  const [manualNoBukuP2, setManualNoBukuP2] = useState<boolean>(false);
 
   // Modal Pilih Buku untuk Edit
   const [showEditPickerModal, setShowEditPickerModal] =
@@ -595,7 +594,6 @@ export default function HalamanOpname() {
     if (loading || loadingEditDetails) return;
     setFormMode("create");
     setEditingNoBuku(null);
-    setManualNoBukuP2(false);
     setNoBukuExists(false);
     setStage1ExistsForP2(null);
     setQuickKeyword("");
@@ -716,7 +714,6 @@ export default function HalamanOpname() {
 
     setFormMode("create");
     setEditingNoBuku(null);
-    setManualNoBukuP2(false);
     setShowEditPickerModal(false);
     setNoBukuExists(false);
     setStage1ExistsForP2(null);
@@ -1427,13 +1424,11 @@ export default function HalamanOpname() {
         if (isEdit) {
           setFormMode("create");
           setEditingNoBuku(null);
-          setManualNoBukuP2(false);
           applyDraftFromStorage(2);
         } else {
           localStorage.removeItem(getDraftStorageKey(opnameStage));
           setItems([]);
           setNoBuku("");
-          setManualNoBukuP2(false);
           setTanggal(getTodayLocalDate());
           setNoBukuExists(false);
           setStage1ExistsForP2(null);
@@ -1724,23 +1719,19 @@ export default function HalamanOpname() {
                     No Buku :
                   </label>
 
-                  {/* Proses 2 (Input Baru): Jadikan satu kotak pilihan No Buku + opsi ketik manual */}
-                  {!isEditMode && opnameStage === 2 && !manualNoBukuP2 ? (
+                  {/* Proses 2 (Input Baru): Hanya pilih dari daftar No Buku Proses 1 */}
+                  {!isEditMode && opnameStage === 2 ? (
                     <div className="flex-1 min-w-0 flex items-center gap-1.5">
                       <select
                         value={normalizedNoBuku}
                         onChange={(e) => {
                           const val = e.target.value;
-                          if (val === "__MANUAL__") {
-                            setManualNoBukuP2(true);
-                            setNoBuku("");
-                            setNoBukuExists(false);
-                            setStage1ExistsForP2(null);
-                            return;
-                          }
                           setNoBuku(val);
                           if (val) {
                             checkDuplicateNoBuku(val, 2);
+                          } else {
+                            setNoBukuExists(false);
+                            setStage1ExistsForP2(null);
                           }
                         }}
                         disabled={loading || loadingP1Books}
@@ -1762,19 +1753,16 @@ export default function HalamanOpname() {
                             {normalizedNoBuku}
                           </option>
                         )}
-                       {p1BookOptions.map((opt) => (
-                        <option
-                           key={opt.no_buku}
-                           value={opt.no_buku}
-                           disabled={opt.alreadyInP2}
-                      >
-                           {opt.no_buku}
-                           {opt.alreadyInP2 ? " — ✓ Sudah di P2" : ""}
-                   </option>
-                  ))}
-                        <option value="__MANUAL__">
-                          ✎ Ketik No Buku Manual...
-                        </option>
+                        {p1BookOptions.map((opt) => (
+                          <option
+                            key={opt.no_buku}
+                            value={opt.no_buku}
+                            disabled={opt.alreadyInP2}
+                          >
+                            {opt.no_buku}
+                            {opt.alreadyInP2 ? " — ✓ Sudah di P2" : ""}
+                          </option>
+                        ))}
                       </select>
 
                       <button
@@ -1817,16 +1805,6 @@ export default function HalamanOpname() {
                             : "bg-slate-50 border-slate-300 focus:border-teal-600 focus:bg-white text-slate-900"
                         }`}
                       />
-                      {!isEditMode && opnameStage === 2 && manualNoBukuP2 && (
-                        <button
-                          type="button"
-                          onClick={() => setManualNoBukuP2(false)}
-                          className="px-2 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold shrink-0"
-                          title="Kembali ke pilihan daftar No Buku"
-                        >
-                          Pilih
-                        </button>
-                      )}
                     </div>
                   )}
                 </div>
