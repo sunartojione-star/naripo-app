@@ -306,7 +306,7 @@ export default function PiutangAktifPage() {
       </Head>
 
       <div className="min-h-screen bg-slate-50/70 px-2.5 pt-2.5 pb-20 sm:px-4 sm:py-6">
-        <div className="mx-auto max-w-7xl space-y-3 sm:space-y-4">
+        <div className="w-full max-w-none space-y-3 sm:space-y-4">
           {/* Header & Ringkasan Total */}
           <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-md">
             <div className="flex items-start justify-between gap-2 bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 px-3.5 py-3.5 text-white sm:items-center sm:p-5">

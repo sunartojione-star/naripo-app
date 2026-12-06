@@ -1488,7 +1488,7 @@ export default function SoBsPage() {
       `}</style>
 
       {/* BACKGROUND DIBEDAKAN: NUANSA AMBER / ORANYE HANGAT */}
-      <div className="no-print max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-6 pb-24 lg:pb-8 bg-amber-50/80 text-slate-800 rounded-2xl shadow-sm border border-amber-200">
+      <div className="no-print w-full max-w-none px-2 sm:px-4 py-3 sm:py-6 pb-24 lg:pb-8 bg-amber-50/80 text-slate-800 rounded-2xl shadow-sm border border-amber-200">
         {/* Header Card */}
         <div className="bg-white border border-amber-200 rounded-xl p-3 sm:p-4 mb-2.5 sm:mb-4 shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">

@@ -545,7 +545,7 @@ export default function ProductsPage() {
       )}
 
       <main
-        className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 pt-2 pb-16 sm:py-4"
+        className="w-full max-w-nonepx-2.5 sm:px-6 lg:px-8 pt-2 pb-16 sm:py-4"
         suppressHydrationWarning
       >
         {/* 1. HEADER RINGKAS: Judul + Jumlah Produk + Reset dalam 1 baris */}

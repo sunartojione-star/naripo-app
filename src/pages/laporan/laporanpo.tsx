@@ -486,7 +486,7 @@ export default function LaporanPOPage() {
       </Head>
 
       <div className="min-h-screen bg-slate-50/70 py-2.5 sm:py-6 px-2.5 sm:px-4">
-        <div className="max-w-5xl mx-auto space-y-3 sm:space-y-4">
+        <div className="w-full max-w-nonespace-y-3 sm:space-y-4">
           {/* Header & Panel Filter Terpadu */}
           <div className="bg-white rounded-2xl shadow-md border border-slate-100 overflow-hidden">
             <div className="bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 text-white px-4 py-3.5 sm:p-5 flex items-center justify-between gap-2">

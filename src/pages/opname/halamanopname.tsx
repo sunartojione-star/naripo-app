@@ -1606,7 +1606,7 @@ export default function HalamanOpname() {
 
       {/* TAMPILAN LAYAR NORMAL (TEMA TERANG SESUAI PROSES 1 / PROSES 2 / EDIT) */}
       <div
-        className={`no-print max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-6 pb-24 lg:pb-8 text-slate-800 rounded-2xl shadow-sm border overflow-x-hidden transition-colors duration-200 ${stageTheme.pageBg}`}
+        className={`no-print w-full max-w-nonepx-2 sm:px-4 py-3 sm:py-6 pb-24 lg:pb-8 text-slate-800 rounded-2xl shadow-sm border overflow-x-hidden transition-colors duration-200 ${stageTheme.pageBg}`}
       >
         {/* Header Title & Pemilih Proses 1 / Proses 2 + Mode Edit (Khusus Proses 2) */}
         <div

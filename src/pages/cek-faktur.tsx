@@ -541,7 +541,7 @@ export default function CekFakturPage() {
 
   return (
     <Layout>
-      <div className="max-w-4xl mx-auto px-3 sm:px-6 py-4 pb-24">
+      <div className="w-full max-w-none px-3 sm:px-6 lg:px-8 py-4 pb-24">
         {/* Filter Card */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 sm:p-4 mb-4 space-y-3">
           <div className="flex flex-wrap items-center gap-2">

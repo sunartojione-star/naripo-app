@@ -440,7 +440,7 @@ export default function CartPage() {
         <title>Keranjang Belanja - Naripo</title>
       </Head>
 
-      <div className="w-full max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-6 min-h-screen text-xs">
+      <div className="w-full max-w-none mx-auto px-2 sm:px-4 py-3 sm:py-6 min-h-screen text-xs">
         <div className="flex items-center justify-between border-b border-slate-300 bg-slate-200 rounded-t-xl px-3 py-2 mb-3">
           <span className="font-bold text-blue-700 text-xs sm:text-sm">
             Keranjang Belanja

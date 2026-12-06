@@ -971,7 +971,7 @@ export default function CekBarangKosongPage() {
       </Head>
 
       <div className="min-h-screen bg-slate-50 pb-24 lg:pb-10 overflow-x-hidden">
-        <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 space-y-4">
+        <div className="w-full max-w-none mx-auto px-3 sm:px-6 py-4 space-y-4">
           {/* Header */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">

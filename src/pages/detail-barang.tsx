@@ -789,7 +789,7 @@ export default function DetailBarangPage() {
         <title>Detail Barang (Admin) - Naripo</title>
       </Head>
 
-      <div className="w-full max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-5 min-h-screen text-xs">
+      <div className="w-full max-w-nonepx-2 sm:px-4 py-3 sm:py-5 min-h-screen text-xs">
         {/* Sticky Header & Pencarian */}
         <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border border-slate-200 rounded-xl shadow-xs p-3 mb-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">

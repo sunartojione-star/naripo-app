@@ -261,7 +261,7 @@ export default function Home() {
   if (isKaryawan) {
     return (
       <Layout>
-        <div className="max-w-3xl mx-auto px-3 sm:px-6 py-6 sm:py-10">
+        <div className="w-full max-w-nonemx-auto px-3 sm:px-6 py-6 sm:py-10">
           <div className="bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 text-white rounded-2xl p-5 sm:p-7 shadow-md">
             <p className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-blue-100 mb-3 text-center">
               Menu Karyawan
@@ -294,7 +294,7 @@ export default function Home() {
   return (
     <Layout>
       <div suppressHydrationWarning className="w-full">
-        <div className="w-full max-w-7xl mx-auto px-2 sm:px-6 lg:px-8 py-2 sm:py-6">
+        <div className="w-full max-w-none px-3 sm:px-6 lg:px-8 py-2 sm:py-6">
           {/* 1. HERO BANNER PENUH */}
           <section className="w-full bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 text-white rounded-xl p-3 sm:p-6 mb-4 sm:mb-8 shadow-sm relative overflow-hidden">
             <div className="w-full flex flex-col items-center relative z-10">

@@ -395,7 +395,7 @@ export default function LaporanBSPage() {
         <title>Laporan BS - Naripo</title>
       </Head>
 
-      <div className="max-w-6xl mx-auto px-2.5 sm:px-4 py-3 sm:py-6 min-h-screen">
+      <div className="w-full max-w-none px-2.5 sm:px-4 py-3 sm:py-6 min-h-screen">
         {/* Header Title Ringkas */}
         <div className="flex items-center justify-between mb-3 sm:mb-5">
           <div className="flex items-center gap-2">

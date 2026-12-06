@@ -959,7 +959,7 @@ export default function RekonsiliasiOpnamePage() {
         </title>
       </Head>
 
-      <div className="w-full max-w-6xl mx-auto px-3 sm:px-5 py-4 space-y-4 text-xs pb-24">
+      <div className="w-full w-full max-w-none px-3 sm:px-5 py-4 space-y-4 text-xs pb-24">
         {/* Header Card */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">

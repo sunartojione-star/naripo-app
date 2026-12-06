@@ -144,7 +144,7 @@ export default function SaldoPiutangPage() {
   return (
     <Layout>
       <div className="min-h-[80vh] bg-slate-50/70 py-2.5 sm:py-6 px-2.5 sm:px-4">
-        <div className="max-w-xl mx-auto space-y-3">
+        <div className="w-full max-w-nonemx-auto space-y-3">
           {/* Card Utama */}
           <div className="bg-white rounded-2xl shadow-md border border-slate-100 overflow-hidden">
             {/* Header Gradien */}

@@ -471,15 +471,15 @@ export default function Header() {
 
   return (
     <>
-      {/* NAVBAR ATAS */}
+      {/* NAVBAR ATAS (FULL WIDTH DI PC) */}
       <header
         ref={menuRef}
-        className="bg-white shadow-xs sticky top-0 z-50 w-full"
+        className="bg-white shadow-sm border-b border-slate-200/70 sticky top-0 z-50 w-full"
       >
-        <div className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between h-14 sm:h-16 gap-2">
+        <div className="w-full px-3 sm:px-6 lg:px-8">
+          <div className="flex items-center justify-between h-14 sm:h-16 gap-3">
             {/* SISI KIRI: LOGO + NAMA KOPERASI + CABANG + MENU PC */}
-            <div className="flex items-center min-w-0 flex-1 gap-3 xl:gap-5">
+            <div className="flex items-center min-w-0 flex-1 gap-3 xl:gap-6">
               <Link
                 href={isKaryawan ? "/opname" : "/"}
                 className="flex items-center gap-2 min-w-0 shrink-0"
@@ -506,14 +506,14 @@ export default function Header() {
               </Link>
 
               {/* MENU HORIZONTAL KHUSUS PC (>= 1024px) */}
-              <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1 min-w-0">
+              <nav className="hidden lg:flex items-center gap-1 xl:gap-1.5 min-w-0 overflow-x-auto">
                 {navItems.map((item) => {
                   const Icon = item.icon;
                   return (
                     <Link
                       key={item.href}
                       href={item.href}
-                      className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
+                      className={`flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                         item.active
                           ? "bg-blue-50 text-blue-700 font-bold"
                           : "text-gray-600 hover:bg-gray-100 hover:text-blue-600"
@@ -584,7 +584,7 @@ export default function Header() {
                       {userName ? userName.charAt(0).toUpperCase() : "U"}
                     </div>
                   )}
-                  <span className="text-xs font-semibold max-w-[90px] truncate">
+                  <span className="text-xs font-semibold max-w-[110px] truncate">
                     {userName || "Akun"}
                   </span>
                   <FiChevronDown className="w-3.5 h-3.5 text-gray-500" />
@@ -657,7 +657,7 @@ export default function Header() {
 
       {/* BOTTOM NAVIGATION BAR PERMANEN KHUSUS HP & TABLET */}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-gray-200 shadow-[0_-2px_10px_rgba(0,0,0,0.06)]">
-        <div className="max-w-7xl mx-auto flex items-center justify-around h-14 px-1">
+        <div className="w-full flex items-center justify-around h-14 px-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             return (

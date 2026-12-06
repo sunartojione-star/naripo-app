@@ -311,7 +311,7 @@ export default function HalamanBS() {
   return (
     <Layout>
       <main
-        className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 pt-2 pb-16 sm:py-4"
+        className="w-full max-w-none px-3 sm:px-6 lg:px-8 lg:px-8 pt-2 pb-16 sm:py-4"
         suppressHydrationWarning
       >
         {/* Toast Notifikasi In-App */}
