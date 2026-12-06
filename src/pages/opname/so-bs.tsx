@@ -21,6 +21,8 @@ import {
   FiRefreshCw,
   FiFolder,
   FiClipboard,
+  FiEye,
+  FiInfo,
 } from "react-icons/fi";
 
 interface BarangBs {
@@ -63,6 +65,12 @@ interface SavedMasterBs {
   Ket?: string;
   Jenis?: string;
   status?: string;
+  total?: number;
+}
+
+interface PreviewRiwayatBs {
+  book: SavedMasterBs;
+  items: DetailBsItem[];
 }
 
 interface SaveFeedbackModal {
@@ -70,6 +78,8 @@ interface SaveFeedbackModal {
   title: string;
   message: string;
 }
+
+type BookStatusFilter = "ALL" | "BELUM GABUNG" | "SUDAH GABUNG";
 
 const QUICK_PAGE_STEP = 5;
 const DRAFT_KEY = "opname_bs_draft_data";
@@ -82,7 +92,17 @@ const getTodayLocalDate = (): string => {
   return `${year}-${month}-${day}`;
 };
 
-const formatShortDate = (raw: string): string => {
+const normalizeDateInput = (raw: string | undefined | null): string => {
+  const s = String(raw || "").trim();
+  if (!s) return getTodayLocalDate();
+  const datePart = s.split("T")[0].split(" ")[0];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
+    return datePart;
+  }
+  return getTodayLocalDate();
+};
+
+const formatShortDate = (raw: string | undefined | null): string => {
   const s = String(raw || "").trim();
   if (!s) return "";
   const datePart = s.split("T")[0].split(" ")[0];
@@ -91,6 +111,11 @@ const formatShortDate = (raw: string): string => {
     return `${parts[2]}/${parts[1]}/${parts[0]}`;
   }
   return datePart;
+};
+
+const isEditableStatus = (status: string | undefined | null): boolean => {
+  const st = String(status || "").trim().toUpperCase();
+  return st === "" || st === "BELUM GABUNG";
 };
 
 const getBsCode = (b: BarangBs): string =>
@@ -128,6 +153,8 @@ export default function SoBsPage() {
 
   // Header Form
   const [noBuku, setNoBuku] = useState("");
+  const [noBukuExists, setNoBukuExists] = useState(false);
+  const [checkingNoBuku, setCheckingNoBuku] = useState(false);
   const [tanggal, setTanggal] = useState(() => getTodayLocalDate());
   const [penulis, setPenulis] = useState("");
   const [penghitung, setPenghitung] = useState("");
@@ -137,11 +164,15 @@ export default function SoBsPage() {
   // Detail Items
   const [items, setItems] = useState<DetailBsItem[]>([]);
 
-  // Modal Daftar Buku SO BS
+  // Modal Riwayat & Daftar Buku SO BS
   const [showBooksModal, setShowBooksModal] = useState(false);
   const [bookList, setBookList] = useState<SavedMasterBs[]>([]);
   const [bookSearch, setBookSearch] = useState("");
+  const [bookStatusFilter, setBookStatusFilter] =
+    useState<BookStatusFilter>("ALL");
   const [loadingBooks, setLoadingBooks] = useState(false);
+  const [loadingBookDetails, setLoadingBookDetails] = useState(false);
+  const [previewData, setPreviewData] = useState<PreviewRiwayatBs | null>(null);
 
   // Ref Tabel & Input
   const tableContainerRef = useRef<HTMLDivElement>(null);
@@ -151,6 +182,7 @@ export default function SoBsPage() {
   const pengawasInputRef = useRef<HTMLInputElement>(null);
   const quickInputRef = useRef<HTMLInputElement>(null);
   const modalQuickInputRef = useRef<HTMLInputElement>(null);
+  const bookSearchInputRef = useRef<HTMLInputElement>(null);
   const mobileQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const desktopQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const quickOptionRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -210,6 +242,65 @@ export default function SoBsPage() {
     else setTimeout(run, 50);
   };
 
+  const applyDraftFromStorage = () => {
+    const savedData = localStorage.getItem(DRAFT_KEY);
+    if (!savedData) {
+      setNoBuku("");
+      setTanggal(getTodayLocalDate());
+      setPenulis("");
+      setPenghitung("");
+      setPengawas("");
+      setCatatan("-");
+      setItems([]);
+      return;
+    }
+
+    try {
+      const parsed = JSON.parse(savedData);
+      setNoBuku(parsed.noBuku || "");
+      setTanggal(parsed.tanggal || getTodayLocalDate());
+      setPenulis(parsed.penulis || "");
+      setPenghitung(parsed.penghitung || "");
+      setPengawas(parsed.pengawas || "");
+      setCatatan(parsed.catatan || "-");
+      if (Array.isArray(parsed.items)) {
+        setItems(
+          parsed.items.map((it: any, idx: number) => ({
+            no_urut: idx + 1,
+            kd_bs: String(it.kd_bs || "").trim().toUpperCase(),
+            nama_bs: String(it.nama_bs || it.nama_br || "-").trim(),
+            satuan: String(it.satuan || "PCS").trim(),
+            hpp: Number(it.hpp) || 0,
+            qty: Number(it.qty) || 0,
+            sub_total: Number(it.sub_total) || 0,
+          }))
+        );
+      } else {
+        setItems([]);
+      }
+    } catch {
+      setNoBuku("");
+      setTanggal(getTodayLocalDate());
+      setItems([]);
+    }
+  };
+
+  const saveCurrentCreateDraft = () => {
+    if (formMode !== "create") return;
+    localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({
+        noBuku,
+        tanggal,
+        penulis,
+        penghitung,
+        pengawas,
+        catatan,
+        items,
+      })
+    );
+  };
+
   // Cek hak akses (Admin, Pengurus, Karyawan)
   useEffect(() => {
     const token =
@@ -255,31 +346,7 @@ export default function SoBsPage() {
 
   // Load Draft Otomatis
   useEffect(() => {
-    const savedData = localStorage.getItem(DRAFT_KEY);
-    if (savedData) {
-      try {
-        const parsed = JSON.parse(savedData);
-        setNoBuku(parsed.noBuku || "");
-        setTanggal(parsed.tanggal || getTodayLocalDate());
-        setPenulis(parsed.penulis || "");
-        setPenghitung(parsed.penghitung || "");
-        setPengawas(parsed.pengawas || "");
-        setCatatan(parsed.catatan || "-");
-        if (Array.isArray(parsed.items)) {
-          setItems(
-            parsed.items.map((it: any, idx: number) => ({
-              no_urut: idx + 1,
-              kd_bs: String(it.kd_bs || "").trim().toUpperCase(),
-              nama_bs: String(it.nama_bs || it.nama_br || "-").trim(),
-              satuan: String(it.satuan || "PCS").trim(),
-              hpp: Number(it.hpp) || 0,
-              qty: Number(it.qty) || 0,
-              sub_total: Number(it.sub_total) || 0,
-            }))
-          );
-        }
-      } catch {}
-    }
+    applyDraftFromStorage();
     setIsMounted(true);
   }, []);
 
@@ -371,19 +438,140 @@ export default function SoBsPage() {
     };
   };
 
-  // Muat Daftar Buku SO BS Tersimpan
+  // Cek duplikat No Buku di mode Input Baru
+  const checkDuplicateNoBuku = async (rawVal: string): Promise<boolean> => {
+    if (formMode === "edit") {
+      setNoBukuExists(false);
+      return false;
+    }
+
+    const normalized = rawVal.trim().toUpperCase();
+    if (!normalized) {
+      setNoBukuExists(false);
+      return false;
+    }
+
+    setCheckingNoBuku(true);
+    try {
+      const res = await fetch(
+        `${MASTER_ENDPOINT}?no_buku=${encodeURIComponent(
+          normalized
+        )}&search=${encodeURIComponent(normalized)}`,
+        { headers: getHeaders() }
+      );
+      if (!res.ok) return false;
+
+      const json = await res.json().catch(() => null);
+      if (typeof json?.exists === "boolean") {
+        setNoBukuExists(json.exists);
+        return json.exists;
+      }
+
+      const list = Array.isArray(json?.data)
+        ? json.data
+        : Array.isArray(json)
+        ? json
+        : [];
+      const exists = list.some(
+        (r: any) =>
+          String(r?.no_buku || "")
+            .trim()
+            .toUpperCase() === normalized
+      );
+      setNoBukuExists(exists);
+      return exists;
+    } catch {
+      return false;
+    } finally {
+      setCheckingNoBuku(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isMounted || formMode === "edit") return;
+    const normalized = noBuku.trim();
+    if (!normalized) {
+      setNoBukuExists(false);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      checkDuplicateNoBuku(normalized);
+    }, 450);
+
+    return () => clearTimeout(timer);
+  }, [noBuku, formMode, isMounted]);
+
+  // Fetch helper dengan fallback ?no_buku= <-> /{no_buku} agar aman untuk '/'
+  const fetchWithNoBukuFallback = async (
+    baseUrl: string,
+    targetNoBuku: string,
+    init: RequestInit
+  ): Promise<Response> => {
+    const hasSlash = targetNoBuku.includes("/");
+    const queryUrl = `${baseUrl}?no_buku=${encodeURIComponent(targetNoBuku)}`;
+    const pathUrl = `${baseUrl}/${encodeURIComponent(targetNoBuku)}`;
+
+    try {
+      let res = await fetch(hasSlash ? queryUrl : pathUrl, init);
+      if (!res.ok && res.status === 404) {
+        res = await fetch(hasSlash ? pathUrl : queryUrl, init);
+      }
+      return res;
+    } catch (primaryErr) {
+      if (!hasSlash) {
+        return fetch(queryUrl, init);
+      }
+      throw primaryErr;
+    }
+  };
+
+  // Muat Daftar Riwayat Buku SO BS Tersimpan
   const loadSavedBooks = async (keyword = "") => {
     setLoadingBooks(true);
     try {
-      const qs = keyword.trim()
-        ? `?search=${encodeURIComponent(keyword.trim())}`
-        : "";
-      const res = await fetch(`${MASTER_ENDPOINT}${qs}`, {
+      const params = new URLSearchParams({ limit: "100" });
+      if (keyword.trim()) {
+        params.set("search", keyword.trim());
+      }
+      const res = await fetch(`${MASTER_ENDPOINT}?${params.toString()}`, {
         headers: getHeaders(),
       });
+      if (res.status === 401) {
+        router.replace("/login");
+        return;
+      }
       const json = await res.json().catch(() => null);
-      const list = Array.isArray(json?.data) ? json.data : [];
-      setBookList(list);
+      const rawList = Array.isArray(json?.data)
+        ? json.data
+        : Array.isArray(json)
+        ? json
+        : [];
+
+      const mapped: SavedMasterBs[] = rawList
+        .map((r: any) => ({
+          no_buku: String(r?.no_buku || "").trim().toUpperCase(),
+          tgl: String(r?.tgl || r?.tanggal || ""),
+          Penulis: String(r?.Penulis ?? r?.penulis ?? "")
+            .trim()
+            .toUpperCase(),
+          Penghitung: String(r?.Penghitung ?? r?.penghitung ?? "")
+            .trim()
+            .toUpperCase(),
+          Pengawas: String(r?.Pengawas ?? r?.pengawas ?? "")
+            .trim()
+            .toUpperCase(),
+          UserID: String(r?.UserID ?? r?.user_id ?? "").trim(),
+          Ket: String(r?.Ket ?? r?.ket ?? "-"),
+          Jenis: String(r?.Jenis ?? r?.jenis ?? "BS"),
+          status: String(r?.status ?? r?.STATUS ?? "BELUM GABUNG")
+            .trim()
+            .toUpperCase(),
+          total: Number(r?.total ?? 0) || 0,
+        }))
+        .filter((b: SavedMasterBs) => b.no_buku !== "");
+
+      setBookList(mapped);
     } catch (err) {
       console.error("Gagal memuat daftar buku SO BS:", err);
       setBookList([]);
@@ -392,68 +580,114 @@ export default function SoBsPage() {
     }
   };
 
-  const handleSelectBookToEdit = async (book: SavedMasterBs) => {
-    setLoading(true);
-    try {
-      const res = await fetch(
-        `${DETAIL_ENDPOINT}/${encodeURIComponent(book.no_buku)}`,
-        { headers: getHeaders() }
+  // Ambil detail item dari server untuk Preview Riwayat atau Edit
+  const fetchBookDetailItems = async (
+    targetNoBuku: string
+  ): Promise<DetailBsItem[]> => {
+    const res = await fetchWithNoBukuFallback(DETAIL_ENDPOINT, targetNoBuku, {
+      method: "GET",
+      headers: getHeaders(),
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || json?.status === false) {
+      throw new Error(
+        json?.message ||
+          `Gagal mengambil detail SO BS "${targetNoBuku}" (HTTP ${res.status}).`
       );
-      const json = await res.json().catch(() => null);
-      const rawDetails = Array.isArray(json?.data) ? json.data : [];
+    }
 
-      const loaded: DetailBsItem[] = rawDetails.map((d: any, idx: number) => {
-        const hppVal = Number(d?.nilai ?? d?.hpp ?? d?.harga ?? 0) || 0;
-        const qtyVal = Number(d?.qty ?? d?.QTY ?? 0) || 0;
-        const subVal =
-          Number(d?.subtotal ?? d?.sub_total ?? hppVal * qtyVal) || 0;
-        return {
-          no_urut: idx + 1,
-          kd_bs: String(d?.kd_bs || d?.kd_br || "").trim().toUpperCase(),
-          nama_bs: String(
-            d?.nama_bs || d?.bs?.nama || d?.nama || d?.nama_br || "-"
-          ).trim(),
-          satuan: String(d?.satuan || "PCS").trim(),
-          hpp: hppVal,
-          qty: qtyVal,
-          sub_total: subVal,
-        };
+    const rawDetails = Array.isArray(json?.data)
+      ? json.data
+      : Array.isArray(json)
+      ? json
+      : [];
+
+    return rawDetails.map((d: any, idx: number) => {
+      const hppVal = Number(d?.nilai ?? d?.hpp ?? d?.harga ?? 0) || 0;
+      const qtyVal = Number(d?.qty ?? d?.QTY ?? 0) || 0;
+      const subVal =
+        Number(d?.subtotal ?? d?.sub_total ?? hppVal * qtyVal) || 0;
+      return {
+        no_urut: idx + 1,
+        kd_bs: String(d?.kd_bs || d?.kd_br || "").trim().toUpperCase(),
+        nama_bs: String(
+          d?.nama_bs || d?.bs?.nama || d?.nama || d?.nama_br || "-"
+        ).trim(),
+        satuan: String(d?.satuan || d?.bs?.satuan || "PCS").trim(),
+        hpp: hppVal,
+        qty: qtyVal,
+        sub_total: subVal,
+      };
+    });
+  };
+
+  // Buka Preview Detail Riwayat (hanya lihat tanpa mengubah mode edit)
+  const handlePreviewBook = async (book: SavedMasterBs) => {
+    setLoadingBookDetails(true);
+    try {
+      const loaded = await fetchBookDetailItems(book.no_buku);
+      setPreviewData({ book, items: loaded });
+    } catch (err: any) {
+      setSaveFeedbackModal({
+        type: "error",
+        title: "Gagal Memuat Riwayat",
+        message: err?.message || "Tidak dapat mengambil detail buku SO BS.",
       });
+    } finally {
+      setLoadingBookDetails(false);
+    }
+  };
+
+  // Muat buku ke Form Edit (khusus status BELUM GABUNG)
+  const handleSelectBookToEdit = async (
+    book: SavedMasterBs,
+    preloadedItems?: DetailBsItem[]
+  ) => {
+    if (!isEditableStatus(book.status)) {
+      setSaveFeedbackModal({
+        type: "warning",
+        title: "Tidak Dapat Diedit",
+        message: `Buku "${book.no_buku}" berstatus ${book.status}. Hanya buku berstatus BELUM GABUNG yang dapat diedit.`,
+      });
+      return;
+    }
+
+    setLoadingBookDetails(true);
+    try {
+      const loaded =
+        preloadedItems ?? (await fetchBookDetailItems(book.no_buku));
+
+      saveCurrentCreateDraft();
 
       setFormMode("edit");
       setEditingNoBuku(book.no_buku);
       setNoBuku(book.no_buku);
-      setTanggal(
-        book.tgl ? String(book.tgl).split("T")[0] : getTodayLocalDate()
-      );
+      setNoBukuExists(false);
+      setTanggal(normalizeDateInput(book.tgl));
       setPenulis(String(book.Penulis || "").toUpperCase());
       setPenghitung(String(book.Penghitung || "").toUpperCase());
       setPengawas(String(book.Pengawas || "").toUpperCase());
       setCatatan(String(book.Ket || "-") || "-");
       setItems(loaded);
+      setPreviewData(null);
       setShowBooksModal(false);
       focusQuickInput();
-    } catch {
+    } catch (err: any) {
       setSaveFeedbackModal({
         type: "error",
-        title: "Gagal Memuat",
-        message: "Tidak dapat mengambil detail buku SO BS.",
+        title: "Gagal Memuat Edit",
+        message: err?.message || "Tidak dapat mengambil detail buku SO BS.",
       });
     } finally {
-      setLoading(false);
+      setLoadingBookDetails(false);
     }
   };
 
   const handleCancelEdit = () => {
     setFormMode("create");
     setEditingNoBuku(null);
-    setNoBuku("");
-    setTanggal(getTodayLocalDate());
-    setPenulis("");
-    setPenghitung("");
-    setPengawas("");
-    setCatatan("-");
-    setItems([]);
+    setNoBukuExists(false);
+    applyDraftFromStorage();
     setTimeout(() => {
       noBukuInputRef.current?.focus();
     }, 50);
@@ -830,11 +1064,20 @@ export default function SoBsPage() {
 
   const handleRequestSimpan = () => {
     if (loading) return;
-    if (!noBuku.trim()) {
+    const cleanNoBuku = noBuku.trim().toUpperCase();
+    if (!cleanNoBuku) {
       setSaveFeedbackModal({
         type: "warning",
         title: "Nomor Buku Kosong",
         message: "Nomor Buku SO BS wajib diisi!",
+      });
+      return;
+    }
+    if (formMode === "create" && noBukuExists) {
+      setSaveFeedbackModal({
+        type: "error",
+        title: "Nomor Buku Duplikat",
+        message: `Nomor Buku "${cleanNoBuku}" sudah ada! Gunakan menu Riwayat & Edit jika ingin mengubahnya.`,
       });
       return;
     }
@@ -860,15 +1103,19 @@ export default function SoBsPage() {
   const executeSimpan = async () => {
     setShowSaveConfirmModal(false);
     setLoading(true);
-    const cleanNoBuku = (
-      formMode === "edit" && editingNoBuku ? editingNoBuku : noBuku
-    )
-      .trim()
-      .toUpperCase();
+    const isEdit = formMode === "edit" && editingNoBuku !== null;
+    const cleanNoBuku = (isEdit ? editingNoBuku : noBuku).trim().toUpperCase();
 
     let masterCreatedInThisRun = false;
 
     try {
+      if (!isEdit) {
+        const isDup = noBukuExists || (await checkDuplicateNoBuku(cleanNoBuku));
+        if (isDup) {
+          throw new Error(`Nomor Buku "${cleanNoBuku}" sudah terdaftar!`);
+        }
+      }
+
       const masterPayload = {
         no_buku: cleanNoBuku,
         tgl: tanggal,
@@ -881,15 +1128,16 @@ export default function SoBsPage() {
         status: "BELUM GABUNG",
       };
 
-      const masterUrl =
-        formMode === "edit" && editingNoBuku
-          ? `${MASTER_ENDPOINT}/${encodeURIComponent(editingNoBuku)}`
-          : MASTER_ENDPOINT;
-      const masterRes = await fetch(masterUrl, {
-        method: formMode === "edit" ? "PUT" : "POST",
+      const masterInit: RequestInit = {
+        method: isEdit ? "PUT" : "POST",
         headers: getHeaders(),
         body: JSON.stringify(masterPayload),
-      });
+      };
+
+      const masterRes = isEdit
+        ? await fetchWithNoBukuFallback(MASTER_ENDPOINT, cleanNoBuku, masterInit)
+        : await fetch(MASTER_ENDPOINT, masterInit);
+
       const masterJson = await masterRes.json().catch(() => null);
       if (!masterRes.ok || masterJson?.status === false) {
         throw new Error(
@@ -897,13 +1145,14 @@ export default function SoBsPage() {
         );
       }
 
-      if (formMode === "create") {
+      if (!isEdit) {
         masterCreatedInThisRun = true;
       }
 
-      if (formMode === "edit" && editingNoBuku) {
-        const delRes = await fetch(
-          `${DETAIL_ENDPOINT}/${encodeURIComponent(editingNoBuku)}`,
+      if (isEdit) {
+        const delRes = await fetchWithNoBukuFallback(
+          DETAIL_ENDPOINT,
+          cleanNoBuku,
           {
             method: "DELETE",
             headers: getHeaders(),
@@ -940,26 +1189,37 @@ export default function SoBsPage() {
         );
       }
 
-      localStorage.removeItem(DRAFT_KEY);
       const savedCount = items.length;
       const savedQty = totalQty;
-      setFormMode("create");
-      setEditingNoBuku(null);
-      setNoBuku("");
-      setCatatan("-");
-      setItems([]);
+
+      if (isEdit) {
+        setFormMode("create");
+        setEditingNoBuku(null);
+        setNoBukuExists(false);
+        applyDraftFromStorage();
+      } else {
+        localStorage.removeItem(DRAFT_KEY);
+        setNoBuku("");
+        setNoBukuExists(false);
+        setCatatan("-");
+        setItems([]);
+      }
 
       setSaveFeedbackModal({
         type: "success",
-        title: "SO BS Tersimpan",
-        message: `Data SO BS "${cleanNoBuku}" (${savedCount} item, ${formatAngka(
-          savedQty
-        )} qty) berhasil disimpan.`,
+        title: isEdit ? "SO BS Diperbarui" : "SO BS Tersimpan",
+        message: isEdit
+          ? `Perubahan SO BS "${cleanNoBuku}" (${savedCount} item, ${formatAngka(
+              savedQty
+            )} qty) berhasil disimpan.`
+          : `Data SO BS "${cleanNoBuku}" (${savedCount} item, ${formatAngka(
+              savedQty
+            )} qty) berhasil disimpan.`,
       });
     } catch (err: any) {
       if (masterCreatedInThisRun) {
         try {
-          await fetch(`${MASTER_ENDPOINT}/${encodeURIComponent(cleanNoBuku)}`, {
+          await fetchWithNoBukuFallback(MASTER_ENDPOINT, cleanNoBuku, {
             method: "DELETE",
             headers: getHeaders(),
           });
@@ -968,7 +1228,7 @@ export default function SoBsPage() {
 
       setSaveFeedbackModal({
         type: "error",
-        title: "Gagal Menyimpan",
+        title: isEdit ? "Gagal Memperbarui" : "Gagal Menyimpan",
         message: err?.message || "Terjadi kesalahan koneksi ke server.",
       });
     } finally {
@@ -985,7 +1245,16 @@ export default function SoBsPage() {
       });
       return;
     }
+    const prevTitle = document.title;
+    const safeNoBuku = (noBuku.trim().toUpperCase() || "DRAFT").replace(
+      /\s+/g,
+      "_"
+    );
+    document.title = `SO_BS_${safeNoBuku}_${tanggal}`;
     window.print();
+    setTimeout(() => {
+      document.title = prevTitle;
+    }, 500);
   };
 
   if (!isMounted || !authChecked) {
@@ -1001,12 +1270,56 @@ export default function SoBsPage() {
   const currentSelectedItem =
     selectedItemIndex !== null ? items[selectedItemIndex] : null;
   const isEditMode = formMode === "edit" && editingNoBuku !== null;
+  const normalizedNoBuku = noBuku.trim().toUpperCase();
+
+  const filteredBooks = bookList.filter((b) => {
+    if (bookStatusFilter === "BELUM GABUNG" && !isEditableStatus(b.status)) {
+      return false;
+    }
+    if (bookStatusFilter === "SUDAH GABUNG" && isEditableStatus(b.status)) {
+      return false;
+    }
+    const q = bookSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      b.no_buku.toLowerCase().includes(q) ||
+      String(b.Penulis || "").toLowerCase().includes(q) ||
+      String(b.Penghitung || "").toLowerCase().includes(q) ||
+      String(b.Pengawas || "").toLowerCase().includes(q)
+    );
+  });
+
+  const previewTotalQty = previewData
+    ? previewData.items.reduce((acc, it) => acc + (it.qty || 0), 0)
+    : 0;
+  const previewGrandTotal = previewData
+    ? previewData.items.reduce((acc, it) => acc + (it.sub_total || 0), 0)
+    : 0;
 
   return (
     <Layout>
       <Head>
         <title>Proses Stok Opname BS - Naripo</title>
       </Head>
+
+      <style jsx global>{`
+        @media print {
+          @page {
+            size: A4 portrait;
+            margin: 12mm;
+          }
+          header,
+          nav,
+          footer,
+          .no-print {
+            display: none !important;
+          }
+          body {
+            background: #ffffff !important;
+            color: #000000 !important;
+          }
+        }
+      `}</style>
 
       {/* BACKGROUND DIBEDAKAN: NUANSA AMBER / ORANYE HANGAT */}
       <div className="no-print max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-6 pb-24 lg:pb-8 bg-amber-50/80 text-slate-800 rounded-2xl shadow-sm border border-amber-200">
@@ -1015,7 +1328,11 @@ export default function SoBsPage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5">
               <div className="p-2 sm:p-2.5 rounded-lg text-white shadow-sm shrink-0 bg-gradient-to-tr from-amber-600 to-orange-500">
-                <FiBox className="w-5 h-5 sm:w-6 sm:h-6" />
+                {isEditMode ? (
+                  <FiEdit2 className="w-5 h-5 sm:w-6 sm:h-6" />
+                ) : (
+                  <FiBox className="w-5 h-5 sm:w-6 sm:h-6" />
+                )}
               </div>
               <div>
                 <h1 className="text-base sm:text-xl font-bold tracking-wide text-slate-900 leading-tight">
@@ -1042,13 +1359,15 @@ export default function SoBsPage() {
                 type="button"
                 onClick={() => {
                   setBookSearch("");
+                  setBookStatusFilter("ALL");
+                  setPreviewData(null);
                   setShowBooksModal(true);
                   loadSavedBooks("");
                 }}
                 className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-3 py-1.5 rounded-lg transition"
               >
                 <FiFolder className="w-3.5 h-3.5" />
-                Daftar Buku SO BS
+                Riwayat &amp; Edit SO BS
               </button>
 
               {isEditMode ? (
@@ -1069,34 +1388,85 @@ export default function SoBsPage() {
           </div>
         </div>
 
+        {/* Banner Informasi Mode Edit */}
+        {isEditMode && (
+          <div className="bg-amber-100/80 border border-amber-300 text-amber-950 rounded-xl px-3 py-2 mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <FiInfo className="w-4 h-4 text-amber-700 shrink-0" />
+              <span>
+                Sedang mengedit data SO BS{" "}
+                <strong className="font-mono">{editingNoBuku}</strong>. Draft
+                Input Baru Anda tetap aman tersimpan.
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBooksModal(true);
+                  loadSavedBooks("");
+                }}
+                className="text-amber-900 hover:text-amber-950 font-bold underline"
+              >
+                Ganti Buku
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelEdit}
+                className="text-slate-700 hover:text-slate-900 font-semibold"
+              >
+                Kembali ke Input Baru
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Sticky Form Header + Scan Barcode */}
         <div className="sticky top-14 sm:top-16 z-30 bg-amber-50/95 backdrop-blur-xs pt-1 pb-2 -mx-2 px-2 sm:-mx-4 sm:px-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 sm:gap-5 bg-white p-2.5 sm:p-4 rounded-xl border border-amber-200 mb-2 sm:mb-3 shadow-xs">
             <div className="space-y-1.5 sm:space-y-3">
-              <div className="flex items-center gap-2 sm:gap-4">
-                <label className="w-20 sm:w-28 font-semibold text-[11px] sm:text-sm text-slate-600 shrink-0">
-                  No Buku :
-                </label>
-                <input
-                  ref={noBukuInputRef}
-                  type="text"
-                  enterKeyHint="next"
-                  value={noBuku}
-                  readOnly={isEditMode}
-                  onChange={(e) => !isEditMode && setNoBuku(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      penulisInputRef.current?.focus();
-                    }
-                  }}
-                  placeholder="BK BS 01..."
-                  className={`flex-1 uppercase border rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none font-semibold ${
-                    isEditMode
-                      ? "bg-amber-50 border-amber-300 text-amber-950"
-                      : "bg-slate-50 border-slate-300 focus:border-amber-500 focus:bg-white text-slate-900"
-                  }`}
-                />
+              <div>
+                <div className="flex items-center gap-2 sm:gap-4">
+                  <label className="w-20 sm:w-28 font-semibold text-[11px] sm:text-sm text-slate-600 shrink-0">
+                    No Buku :
+                  </label>
+                  <input
+                    ref={noBukuInputRef}
+                    type="text"
+                    enterKeyHint="next"
+                    value={noBuku}
+                    readOnly={isEditMode}
+                    onChange={(e) => !isEditMode && setNoBuku(e.target.value)}
+                    onBlur={() => {
+                      if (!isEditMode) checkDuplicateNoBuku(noBuku);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        penulisInputRef.current?.focus();
+                      }
+                    }}
+                    placeholder="BK BS 01..."
+                    className={`flex-1 uppercase border rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none font-semibold ${
+                      isEditMode
+                        ? "bg-amber-50 border-amber-300 text-amber-950 cursor-not-allowed"
+                        : noBukuExists
+                        ? "bg-red-50/50 border-red-500 focus:border-red-500 text-slate-900"
+                        : "bg-slate-50 border-slate-300 focus:border-amber-500 focus:bg-white text-slate-900"
+                    }`}
+                  />
+                </div>
+                {!isEditMode && checkingNoBuku && (
+                  <p className="text-[10px] text-slate-500 mt-0.5 ml-22 sm:ml-32">
+                    Mengecek nomor buku SO BS...
+                  </p>
+                )}
+                {!isEditMode && noBukuExists && (
+                  <p className="text-[10px] text-red-600 font-semibold mt-0.5 flex items-center gap-1 ml-22 sm:ml-32">
+                    <FiAlertTriangle className="w-3 h-3 shrink-0" />
+                    Nomor buku &quot;{normalizedNoBuku}&quot; sudah terdaftar!
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center gap-2 sm:gap-4">
@@ -1457,21 +1827,35 @@ export default function SoBsPage() {
           </div>
         </div>
 
-        {/* Tombol Simpan & PDF */}
+        {/* Tombol Simpan, Batal Edit & PDF */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3">
           <button
             type="button"
             onClick={handleRequestSimpan}
-            disabled={loading}
-            className="w-full sm:w-auto bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white px-6 py-2.5 rounded-lg font-bold flex items-center justify-center gap-2 shadow-xs transition text-sm sm:text-base"
+            disabled={loading || (!isEditMode && noBukuExists)}
+            className="w-full sm:w-auto bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed text-white px-6 py-2.5 rounded-lg font-bold flex items-center justify-center gap-2 shadow-xs transition text-sm sm:text-base"
           >
             <FiSave className="w-4 h-4 sm:w-5 sm:h-5" />
             {loading
-              ? "Menyimpan..."
+              ? isEditMode
+                ? "Memperbarui..."
+                : "Menyimpan..."
               : isEditMode
               ? "Simpan Perubahan SO BS"
               : "Simpan SO BS"}
           </button>
+
+          {isEditMode && (
+            <button
+              type="button"
+              onClick={handleCancelEdit}
+              disabled={loading}
+              className="w-full sm:w-auto bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 px-5 py-2.5 rounded-lg font-bold flex items-center justify-center gap-2 shadow-xs transition text-sm sm:text-base"
+            >
+              <FiX className="w-4 h-4 sm:w-5 sm:h-5" />
+              Batal Edit
+            </button>
+          )}
 
           <button
             type="button"
@@ -1642,80 +2026,362 @@ export default function SoBsPage() {
           </div>
         )}
 
-        {/* Modal Daftar Buku SO BS */}
+        {/* MODAL RIWAYAT & EDIT BUKU SO BS */}
         {showBooksModal && (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[65] p-3">
-            <div className="bg-white border border-slate-200 w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[85vh]">
-              <div className="p-3.5 bg-amber-600 text-white flex items-center justify-between">
-                <h3 className="font-bold text-sm sm:text-base">
-                  Daftar Buku SO BS Tersimpan
-                </h3>
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[65] p-3 sm:p-4">
+            <div className="bg-white border border-slate-200 w-full max-w-2xl rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[88vh] animate-in fade-in zoom-in-95 duration-150">
+              <div className="p-3.5 sm:p-4 bg-amber-600 text-white flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <FiFolder className="w-5 h-5" />
+                  <div>
+                    <h3 className="font-bold text-sm sm:text-base leading-tight">
+                      Riwayat &amp; Daftar Buku SO BS
+                    </h3>
+                    <p className="text-[11px] text-amber-100">
+                      Lihat detail riwayat atau edit buku yang masih BELUM GABUNG
+                    </p>
+                  </div>
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowBooksModal(false)}
-                  className="p-1"
+                  className="text-white/80 hover:text-white p-1 rounded-lg"
                 >
                   <FiX className="w-5 h-5" />
                 </button>
               </div>
-              <div className="p-3 border-b border-slate-200 bg-slate-50 flex gap-2">
-                <input
-                  type="text"
-                  value={bookSearch}
-                  onChange={(e) => setBookSearch(e.target.value)}
-                  placeholder="Cari No Buku, Penulis, Penghitung..."
-                  className="flex-1 bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={() => loadSavedBooks(bookSearch)}
-                  className="bg-amber-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold"
-                >
-                  Cari
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBookSearch("");
-                    loadSavedBooks("");
+
+              {/* Search & Filter Status */}
+              <div className="p-3 border-b border-slate-200 bg-slate-50 space-y-2">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    bookSearchInputRef.current?.blur();
+                    loadSavedBooks(bookSearch);
                   }}
-                  className="border border-slate-300 bg-white px-2.5 py-1.5 rounded-lg"
+                  className="flex gap-2"
                 >
-                  <FiRefreshCw className="w-3.5 h-3.5" />
-                </button>
+                  <div className="relative flex-1">
+                    <FiSearch className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      ref={bookSearchInputRef}
+                      type="text"
+                      enterKeyHint="search"
+                      value={bookSearch}
+                      onChange={(e) => setBookSearch(e.target.value)}
+                      placeholder="Cari No Buku, Penulis, Penghitung, Pengawas..."
+                      className="w-full bg-white border border-slate-300 rounded-lg pl-9 pr-3 py-1.5 text-xs sm:text-sm text-slate-900 focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loadingBooks}
+                    className="bg-amber-600 hover:bg-amber-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold shrink-0"
+                  >
+                    Cari
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBookSearch("");
+                      loadSavedBooks("");
+                    }}
+                    disabled={loadingBooks}
+                    title="Refresh"
+                    className="border border-slate-300 bg-white hover:bg-slate-100 px-2.5 py-1.5 rounded-lg shrink-0"
+                  >
+                    <FiRefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        loadingBooks ? "animate-spin" : ""
+                      }`}
+                    />
+                  </button>
+                </form>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { key: "ALL", label: "Semua" },
+                      { key: "BELUM GABUNG", label: "Belum Gabung" },
+                      { key: "SUDAH GABUNG", label: "Sudah Gabung" },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => setBookStatusFilter(tab.key)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition border ${
+                        bookStatusFilter === tab.key
+                          ? "bg-amber-600 text-white border-amber-600"
+                          : "bg-white text-slate-600 border-slate-200 hover:bg-amber-50"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                  <span className="ml-auto text-[11px] text-slate-500 font-medium">
+                    {filteredBooks.length} buku
+                  </span>
+                </div>
               </div>
+
               <div className="flex-1 overflow-y-auto p-3 space-y-2">
-                {loadingBooks ? (
-                  <p className="py-8 text-center text-xs text-slate-500">
-                    Memuat daftar buku...
+                {loadingBooks || loadingBookDetails ? (
+                  <p className="py-10 text-center text-xs sm:text-sm text-slate-500">
+                    {loadingBookDetails
+                      ? "Memuat detail item SO BS..."
+                      : "Memuat daftar riwayat buku SO BS..."}
                   </p>
-                ) : bookList.length === 0 ? (
-                  <p className="py-8 text-center text-xs text-slate-500">
-                    Belum ada buku SO BS tersimpan.
+                ) : filteredBooks.length === 0 ? (
+                  <p className="py-10 text-center text-xs sm:text-sm text-slate-500">
+                    Tidak ada buku SO BS yang sesuai.
                   </p>
                 ) : (
-                  bookList.map((b) => (
-                    <button
-                      key={b.no_buku}
-                      type="button"
-                      onClick={() => handleSelectBookToEdit(b)}
-                      className="w-full text-left bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-400 rounded-xl p-3 flex items-center justify-between gap-2"
-                    >
-                      <div>
-                        <p className="font-mono font-bold text-sm text-amber-800">
-                          {b.no_buku}
-                        </p>
-                        <p className="text-[11px] text-slate-600">
-                          Penulis: {b.Penulis || "-"} • Hitung:{" "}
-                          {b.Penghitung || "-"}
-                        </p>
+                  filteredBooks.map((b) => {
+                    const editable = isEditableStatus(b.status);
+                    return (
+                      <div
+                        key={b.no_buku}
+                        className="bg-white hover:bg-amber-50/40 border border-slate-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-extrabold text-sm text-amber-800">
+                              {b.no_buku}
+                            </span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                              {formatShortDate(b.tgl) || "-"}
+                            </span>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                editable
+                                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                                  : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              }`}
+                            >
+                              {b.status || "BELUM GABUNG"}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 truncate">
+                            Penulis: <strong>{b.Penulis || "-"}</strong> • Hitung:{" "}
+                            <strong>{b.Penghitung || "-"}</strong> • Pengawas:{" "}
+                            <strong>{b.Pengawas || "-"}</strong>
+                          </p>
+                          {b.Ket && b.Ket !== "-" && (
+                            <p className="text-[11px] text-slate-500 truncate">
+                              Ket: {b.Ket}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {typeof b.total === "number" && b.total > 0 && (
+                            <span className="font-mono font-bold text-xs text-teal-700 mr-1">
+                              Rp {formatAngka(b.total)}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handlePreviewBook(b)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold transition"
+                          >
+                            <FiEye className="w-3.5 h-3.5" />
+                            Lihat
+                          </button>
+                          {editable && (
+                            <button
+                              type="button"
+                              onClick={() => handleSelectBookToEdit(b)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition"
+                            >
+                              <FiEdit2 className="w-3.5 h-3.5" />
+                              Edit
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                        {b.status || "PROSES"}
-                      </span>
-                    </button>
-                  ))
+                    );
+                  })
                 )}
+              </div>
+
+              <div className="p-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowBooksModal(false)}
+                  className="bg-slate-200 hover:bg-slate-300 text-slate-800 px-5 py-1.5 rounded-lg text-xs font-bold"
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL PREVIEW DETAIL RIWAYAT SO BS */}
+        {previewData && (
+          <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center z-[70] p-3 sm:p-4">
+            <div className="bg-white border border-slate-200 w-full max-w-3xl rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[88vh] animate-in fade-in zoom-in-95 duration-150">
+              <div className="p-3.5 sm:p-4 bg-slate-800 text-white flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <FiEye className="w-4 h-4 text-amber-300 shrink-0" />
+                    <h3 className="font-bold text-sm sm:text-base truncate">
+                      Detail Riwayat SO BS: {previewData.book.no_buku}
+                    </h3>
+                  </div>
+                  <p className="text-[11px] text-slate-300 mt-0.5">
+                    Tanggal: {formatShortDate(previewData.book.tgl) || "-"} •
+                    Status: {previewData.book.status || "BELUM GABUNG"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewData(null)}
+                  className="text-white/80 hover:text-white p-1 rounded-lg"
+                >
+                  <FiX className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-3 bg-amber-50/60 border-b border-amber-200 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div>
+                  <span className="text-slate-500 block text-[10px]">
+                    Penulis
+                  </span>
+                  <strong className="text-slate-900">
+                    {previewData.book.Penulis || "-"}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[10px]">
+                    Penghitung
+                  </span>
+                  <strong className="text-slate-900">
+                    {previewData.book.Penghitung || "-"}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[10px]">
+                    Pengawas
+                  </span>
+                  <strong className="text-slate-900">
+                    {previewData.book.Pengawas || "-"}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[10px]">
+                    Catatan
+                  </span>
+                  <strong className="text-slate-900">
+                    {previewData.book.Ket || "-"}
+                  </strong>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-3">
+                {previewData.items.length === 0 ? (
+                  <p className="py-10 text-center text-xs text-slate-500">
+                    Tidak ada detail item pada buku ini.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-100 text-slate-700">
+                          <th className="p-2 border-b border-slate-200 text-center w-10">
+                            NO
+                          </th>
+                          <th className="p-2 border-b border-slate-200 w-24">
+                            KODE BS
+                          </th>
+                          <th className="p-2 border-b border-slate-200">
+                            NAMA BARANG BS
+                          </th>
+                          <th className="p-2 border-b border-slate-200 text-center w-14">
+                            SAT
+                          </th>
+                          <th className="p-2 border-b border-slate-200 text-right w-24">
+                            HPP
+                          </th>
+                          <th className="p-2 border-b border-slate-200 text-center w-14">
+                            QTY
+                          </th>
+                          <th className="p-2 border-b border-slate-200 text-right w-28">
+                            SUB TOTAL
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {previewData.items.map((it, idx) => (
+                          <tr
+                            key={`pv-${it.kd_bs}-${idx}`}
+                            className="border-b border-slate-100"
+                          >
+                            <td className="p-2 text-center text-slate-500 font-semibold">
+                              {idx + 1}
+                            </td>
+                            <td className="p-2 font-mono text-blue-700">
+                              {it.kd_bs}
+                            </td>
+                            <td className="p-2 text-slate-900 font-medium">
+                              {it.nama_bs}
+                            </td>
+                            <td className="p-2 text-center text-slate-600">
+                              {it.satuan}
+                            </td>
+                            <td className="p-2 text-right font-mono text-orange-700">
+                              {formatAngka(it.hpp)}
+                            </td>
+                            <td className="p-2 text-center font-mono font-bold">
+                              {it.qty}
+                            </td>
+                            <td className="p-2 text-right font-mono font-bold text-emerald-700">
+                              {formatAngka(it.sub_total)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              <div className="p-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs">
+                  <span className="text-slate-600">
+                    Total: <strong>{previewData.items.length} Item</strong> (
+                    {formatAngka(previewTotalQty)} Qty) •{" "}
+                  </span>
+                  <span className="font-mono font-extrabold text-amber-700 text-sm">
+                    Rp {formatAngka(previewGrandTotal)}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {isEditableStatus(previewData.book.status) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSelectBookToEdit(
+                          previewData.book,
+                          previewData.items
+                        )
+                      }
+                      className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <FiEdit2 className="w-3.5 h-3.5" />
+                      Edit Buku Ini
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setPreviewData(null)}
+                    className="bg-slate-200 hover:bg-slate-300 text-slate-800 px-4 py-1.5 rounded-lg text-xs font-bold"
+                  >
+                    Tutup
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1727,7 +2393,9 @@ export default function SoBsPage() {
             <div className="bg-white w-full max-w-md rounded-2xl overflow-hidden shadow-2xl">
               <div className="p-4 bg-amber-600 text-white flex justify-between items-center">
                 <h3 className="font-bold text-sm sm:text-base">
-                  Konfirmasi Simpan SO BS
+                  {isEditMode
+                    ? "Konfirmasi Update SO BS"
+                    : "Konfirmasi Simpan SO BS"}
                 </h3>
                 <button
                   type="button"
@@ -1738,9 +2406,9 @@ export default function SoBsPage() {
               </div>
               <div className="p-4 space-y-2 text-xs sm:text-sm">
                 <p>
-                  Simpan data SO BS No. Buku{" "}
+                  {isEditMode ? "Perbarui" : "Simpan"} data SO BS No. Buku{" "}
                   <strong className="font-mono">
-                    {noBuku.trim().toUpperCase()}
+                    {normalizedNoBuku}
                   </strong>{" "}
                   ({items.length} item, {formatAngka(totalQty)} qty)?
                 </p>
@@ -1761,7 +2429,7 @@ export default function SoBsPage() {
                   onClick={executeSimpan}
                   className="flex-1 bg-amber-600 text-white py-2 rounded-xl text-xs font-bold"
                 >
-                  OK, Simpan
+                  {isEditMode ? "OK, Perbarui" : "OK, Simpan"}
                 </button>
               </div>
             </div>
@@ -1923,9 +2591,9 @@ export default function SoBsPage() {
 
       {/* Print A4 */}
       <div className="hidden print:block bg-white text-black p-2 text-xs">
-        <div className="border-b-2 border-black pb-2 mb-3 flex justify-between">
+        <div className="border-b-2 border-black pb-2 mb-3 flex justify-between items-start">
           <div>
-            <h1 className="text-base font-bold uppercase">
+            <h1 className="text-base font-bold uppercase tracking-wide">
               KOPERASI NIAGA ABADI RIDHOTULLAH
             </h1>
             <p className="text-xs font-semibold">
@@ -1933,44 +2601,127 @@ export default function SoBsPage() {
             </p>
           </div>
           <div className="text-right text-[11px]">
-            <div>No Buku: {noBuku.trim().toUpperCase() || "-"}</div>
-            <div>Tanggal: {formatShortDate(tanggal)}</div>
+            <div>
+              <span className="font-semibold">No Buku:</span>{" "}
+              {normalizedNoBuku || "-"}
+            </div>
+            <div>
+              <span className="font-semibold">Tanggal:</span>{" "}
+              {formatShortDate(tanggal)}
+            </div>
           </div>
         </div>
-        <table className="w-full border-collapse border border-black text-[11px]">
+
+        <div className="grid grid-cols-3 gap-2 mb-3 text-[11px]">
+          <div>
+            <span className="font-semibold">Penulis:</span>{" "}
+            {penulis.trim().toUpperCase() || "-"}
+          </div>
+          <div>
+            <span className="font-semibold">Penghitung:</span>{" "}
+            {penghitung.trim().toUpperCase() || "-"}
+          </div>
+          <div>
+            <span className="font-semibold">Pengawas:</span>{" "}
+            {pengawas.trim().toUpperCase() || "-"}
+          </div>
+        </div>
+
+        <table className="w-full border-collapse border border-black text-[11px] mb-3">
           <thead>
             <tr className="bg-gray-200">
-              <th className="border border-black p-1">NO</th>
-              <th className="border border-black p-1">KODE BS</th>
-              <th className="border border-black p-1">NAMA BARANG BS</th>
-              <th className="border border-black p-1">SAT</th>
-              <th className="border border-black p-1 text-right">HPP</th>
-              <th className="border border-black p-1 text-center">QTY</th>
-              <th className="border border-black p-1 text-right">SUB TOTAL</th>
+              <th className="border border-black px-1.5 py-1 text-center w-8">
+                NO
+              </th>
+              <th className="border border-black px-1.5 py-1 text-left w-24">
+                KODE BS
+              </th>
+              <th className="border border-black px-1.5 py-1 text-left">
+                NAMA BARANG BS
+              </th>
+              <th className="border border-black px-1.5 py-1 text-center w-14">
+                SAT
+              </th>
+              <th className="border border-black px-1.5 py-1 text-right w-24">
+                HPP
+              </th>
+              <th className="border border-black px-1.5 py-1 text-center w-14">
+                QTY
+              </th>
+              <th className="border border-black px-1.5 py-1 text-right w-28">
+                SUB TOTAL
+              </th>
             </tr>
           </thead>
           <tbody>
             {items.map((it, i) => (
-              <tr key={i}>
-                <td className="border border-black p-1 text-center">{i + 1}</td>
-                <td className="border border-black p-1 font-mono">{it.kd_bs}</td>
-                <td className="border border-black p-1">{it.nama_bs}</td>
-                <td className="border border-black p-1 text-center">
+              <tr key={`print-${it.kd_bs}-${i}`}>
+                <td className="border border-black px-1.5 py-1 text-center">
+                  {i + 1}
+                </td>
+                <td className="border border-black px-1.5 py-1 font-mono">
+                  {it.kd_bs}
+                </td>
+                <td className="border border-black px-1.5 py-1">
+                  {it.nama_bs}
+                </td>
+                <td className="border border-black px-1.5 py-1 text-center">
                   {it.satuan}
                 </td>
-                <td className="border border-black p-1 text-right font-mono">
+                <td className="border border-black px-1.5 py-1 text-right font-mono">
                   {formatAngka(it.hpp)}
                 </td>
-                <td className="border border-black p-1 text-center font-mono">
+                <td className="border border-black px-1.5 py-1 text-center font-mono">
                   {it.qty}
                 </td>
-                <td className="border border-black p-1 text-right font-mono">
+                <td className="border border-black px-1.5 py-1 text-right font-mono font-semibold">
                   {formatAngka(it.sub_total)}
                 </td>
               </tr>
             ))}
           </tbody>
+          <tfoot>
+            <tr className="bg-gray-100 font-bold">
+              <td
+                colSpan={5}
+                className="border border-black px-2 py-1.5 text-right"
+              >
+                TOTAL ({items.length} Item)
+              </td>
+              <td className="border border-black px-1.5 py-1.5 text-center font-mono">
+                {formatAngka(totalQty)}
+              </td>
+              <td className="border border-black px-1.5 py-1.5 text-right font-mono">
+                Rp {formatAngka(grandTotal)}
+              </td>
+            </tr>
+          </tfoot>
         </table>
+
+        <div className="text-[11px] mb-6">
+          <span className="font-semibold">Catatan:</span> {catatan || "-"}
+        </div>
+
+        <div className="grid grid-cols-3 gap-4 text-center text-[11px] pt-2">
+          <div>
+            <p className="mb-12">Penulis,</p>
+            <p className="font-semibold border-t border-black pt-1 mx-4">
+              {penulis.trim().toUpperCase() || "...................."}
+            </p>
+          </div>
+          <div>
+            <p className="mb-12">Penghitung,</p>
+            <p className="font-semibold border-t border-black pt-1 mx-4">
+              {penghitung.trim().toUpperCase() || "...................."}
+            </p>
+          </div>
+          <div>
+            <p className="mb-12">Pengawas,</p>
+            <p className="font-semibold border-t border-black pt-1 mx-4">
+              {pengawas.trim().toUpperCase() || "...................."}
+            </p>
+          </div>
+        </div>
       </div>
     </Layout>
   );
