@@ -57,8 +57,17 @@ type FilterTab = "SEMUA" | "SELISIH" | "SESUAI" | "SATU_PROSES";
 const P1_ENDPOINT = "master-opname-2";
 const P2_ENDPOINT = "master-opname";
 
+const PENDING_ACC_STORAGE_KEY = "rekonsiliasi_pending_acc_p2";
+
+const getAccStorageKey = (noBuku: string) =>
+  `rekonsiliasi_acc_${noBuku.trim().toUpperCase()}`;
+
 function normalizeRole(u: any): string {
-  if (Number(u?.level_user) === 1 || u?.is_admin === true || u?.is_admin === 1) {
+  if (
+    Number(u?.level_user) === 1 ||
+    u?.is_admin === true ||
+    u?.is_admin === 1
+  ) {
     return "admin";
   }
   const raw = String(
@@ -196,12 +205,18 @@ export default function RekonsiliasiOpnamePage() {
   const [showBookPopup, setShowBookPopup] = useState(false);
   const [bookSearchQuery, setBookSearchQuery] = useState("");
   const bookPopupRef = useRef<HTMLDivElement>(null);
+  const noBukuInputRef = useRef<HTMLInputElement>(null);
+  const bookSearchInputRef = useRef<HTMLInputElement>(null);
+  const itemSearchInputRef = useRef<HTMLInputElement>(null);
 
   // Data Proses 1 & Proses 2
   const [headerP1, setHeaderP1] = useState<OpnameHeader | null>(null);
   const [headerP2, setHeaderP2] = useState<OpnameHeader | null>(null);
   const [detailsP1, setDetailsP1] = useState<OpnameDetailRow[]>([]);
   const [detailsP2, setDetailsP2] = useState<OpnameDetailRow[]>([]);
+
+  // Input ACC per kode barang (tersimpan di localStorage per No. Buku)
+  const [accValues, setAccValues] = useState<Record<string, string>>({});
 
   // Filter Tabel
   const [activeTab, setActiveTab] = useState<FilterTab>("SEMUA");
@@ -240,6 +255,16 @@ export default function RekonsiliasiOpnamePage() {
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  // Fokus otomatis ke input filter popup daftar buku saat dibuka
+  useEffect(() => {
+    if (showBookPopup) {
+      const timer = setTimeout(() => {
+        bookSearchInputRef.current?.focus();
+      }, 40);
+      return () => clearTimeout(timer);
+    }
+  }, [showBookPopup]);
 
   // Cek Auth & Role (Hanya admin dan pengurus)
   useEffect(() => {
@@ -282,6 +307,21 @@ export default function RekonsiliasiOpnamePage() {
       })
       .catch(() => {});
   }, [apiUrl, router]);
+
+  const handleAccChange = (kdBr: string, value: string) => {
+    setAccValues((prev) => {
+      const next = { ...prev, [kdBr]: value };
+      if (selectedNoBuku) {
+        try {
+          localStorage.setItem(
+            getAccStorageKey(selectedNoBuku),
+            JSON.stringify(next)
+          );
+        } catch {}
+      }
+      return next;
+    });
+  };
 
   // Muat daftar No Buku BELUM GABUNG dari Proses 1 & Proses 2
   const fetchBookOptions = async (autoSelectFirst = false) => {
@@ -489,7 +529,21 @@ export default function RekonsiliasiOpnamePage() {
     setErrorMsg(null);
     setSelectedNoBuku(noBuku);
     setNoBukuInput(noBuku);
+    setItemSearch("");
     setShowBookPopup(false);
+
+    // Muat data input ACC tersimpan untuk No. Buku ini
+    try {
+      const savedAcc = localStorage.getItem(getAccStorageKey(noBuku));
+      if (savedAcc) {
+        const parsed = JSON.parse(savedAcc);
+        setAccValues(parsed && typeof parsed === "object" ? parsed : {});
+      } else {
+        setAccValues({});
+      }
+    } catch {
+      setAccValues({});
+    }
 
     try {
       const [resP1, resP2] = await Promise.allSettled([
@@ -643,6 +697,69 @@ export default function RekonsiliasiOpnamePage() {
     };
   }, [comparisonRows]);
 
+  const numericAccItems = useMemo(() => {
+    return comparisonRows
+      .map((row) => {
+        if (row.status === "SESUAI") return null;
+        const raw = String(accValues[row.kd_br] ?? "").trim();
+        if (!/^\d+$/.test(raw)) return null;
+        const qty = Math.min(9999, parseInt(raw, 10));
+        return {
+          kd_br: row.kd_br,
+          nama_br: row.nama_br,
+          satuan: row.satuan,
+          hpp: row.hpp,
+          qty,
+        };
+      })
+      .filter(
+        (
+          x
+        ): x is {
+          kd_br: string;
+          nama_br: string;
+          satuan: string;
+          hpp: number;
+          qty: number;
+        } => x !== null
+      );
+  }, [comparisonRows, accValues]);
+
+  const handleSendAccToEditP2 = () => {
+    if (!selectedNoBuku) return;
+    if (!headerP2) {
+      setNoticeModal({
+        title: "Proses 2 Belum Ada",
+        message: `No. Buku "${selectedNoBuku}" belum memiliki data di Proses 2 untuk diedit.`,
+      });
+      return;
+    }
+    if (numericAccItems.length === 0) {
+      setNoticeModal({
+        title: "Belum Ada Angka ACC",
+        message:
+          "Isi angka Qty pada kolom ACC di baris barang yang selisih/belum sesuai terlebih dahulu.",
+      });
+      return;
+    }
+
+    try {
+      localStorage.setItem(
+        PENDING_ACC_STORAGE_KEY,
+        JSON.stringify({
+          no_buku: selectedNoBuku.trim().toUpperCase(),
+          items: numericAccItems,
+        })
+      );
+    } catch {}
+
+    void router.push(
+      `/opname/halamanopname?edit_no_buku=${encodeURIComponent(
+        selectedNoBuku
+      )}&apply_acc=1`
+    );
+  };
+
   const filteredRows = useMemo(() => {
     const q = itemSearch.trim().toLowerCase();
     return comparisonRows.filter((r) => {
@@ -658,7 +775,8 @@ export default function RekonsiliasiOpnamePage() {
       if (q) {
         return (
           r.nama_br.toLowerCase().includes(q) ||
-          r.kd_br.toLowerCase().includes(q)
+          r.kd_br.toLowerCase().includes(q) ||
+          r.satuan.toLowerCase().includes(q)
         );
       }
       return true;
@@ -668,7 +786,12 @@ export default function RekonsiliasiOpnamePage() {
   const filteredBookOptions = useMemo(() => {
     const q = bookSearchQuery.trim().toLowerCase();
     if (!q) return bookOptions;
-    return bookOptions.filter((b) => b.no_buku.toLowerCase().includes(q));
+    return bookOptions.filter(
+      (b) =>
+        b.no_buku.toLowerCase().includes(q) ||
+        formatDateDDMMYYYY(b.tglP1).toLowerCase().includes(q) ||
+        formatDateDDMMYYYY(b.tglP2).toLowerCase().includes(q)
+    );
   }, [bookOptions, bookSearchQuery]);
 
   const handleExportCSV = () => {
@@ -676,6 +799,7 @@ export default function RekonsiliasiOpnamePage() {
 
     const headers = [
       "NO",
+      "KODE",
       "NAMA BARANG",
       "SAT",
       "HPP (RP)",
@@ -700,6 +824,7 @@ export default function RekonsiliasiOpnamePage() {
       ...filteredRows.map((r, idx) =>
         [
           idx + 1,
+          escapeCsv(r.kd_br),
           escapeCsv(r.nama_br),
           escapeCsv(r.satuan),
           r.hpp,
@@ -708,7 +833,7 @@ export default function RekonsiliasiOpnamePage() {
           r.selisih,
           r.selisihRp,
           escapeCsv(r.status),
-          "",
+          escapeCsv(r.status === "SESUAI" ? "" : accValues[r.kd_br] || ""),
         ].join(",")
       ),
     ];
@@ -726,7 +851,6 @@ export default function RekonsiliasiOpnamePage() {
   };
 
   // Cetak PDF Bersih seperti Faktur Penjualan (tanpa navbar & bottom bar)
-// Cetak PDF Bersih seperti Faktur Penjualan (tanpa navbar & bottom bar)
   const handlePrintPDF = () => {
     if (filteredRows.length === 0) return;
     const printWin = window.open("", "_blank", "width=950,height=950");
@@ -760,126 +884,128 @@ export default function RekonsiliasiOpnamePage() {
             : row.selisihRp.toLocaleString("id-ID");
 
         return `
-          <tr style="${rowStyle}">
-            <td style="text-align:center;">${idx + 1}</td>
-            <td>${escapeHtml(row.nama_br)}</td>
-            <td style="text-align:center;">${escapeHtml(row.satuan)}</td>
-            <td style="text-align:right;">${row.hpp.toLocaleString("id-ID")}</td>
-            <td style="text-align:right;">${row.qtyP1}</td>
-            <td style="text-align:right;">${row.qtyP2}</td>
-            <td style="text-align:right;">${selisihStr}</td>
-            <td style="text-align:right;">${selisihRpStr}</td>
-            <td style="text-align:center;">${escapeHtml(row.status)}</td>
-            <td style="text-align:center;border-left:1px solid #cbd5e1;"></td>
-          </tr>
-        `;
+<tr style="${rowStyle}">
+  <td style="text-align:center;">${idx + 1}</td>
+  <td>${escapeHtml(row.nama_br)}</td>
+  <td style="text-align:center;">${escapeHtml(row.satuan)}</td>
+  <td style="text-align:right;">${row.hpp.toLocaleString("id-ID")}</td>
+  <td style="text-align:right;">${row.qtyP1}</td>
+  <td style="text-align:right;">${row.qtyP2}</td>
+  <td style="text-align:right;">${selisihStr}</td>
+  <td style="text-align:right;">${selisihRpStr}</td>
+  <td style="text-align:center;">${escapeHtml(row.status)}</td>
+  <td style="text-align:center;border-left:1px solid #cbd5e1;font-weight:700;">${escapeHtml(
+    row.status === "SESUAI" ? "" : accValues[row.kd_br] || ""
+  )}</td>
+</tr>
+`;
       })
       .join("");
 
     printWin.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="utf-8" />
-          <title>Cek Analisa Opname - ${escapeHtml(selectedNoBuku || "OPNAME")}</title>
-          <style>
-            * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-            body { font-family: Arial, Helvetica, sans-serif; color: #111827; padding: 20px; font-size: 11px; margin: 0; }
-            .bismillah { text-align: center; font-size: 13px; font-weight: 700; font-style: italic; letter-spacing: 0.3px; margin-bottom: 4px; color: #0f172a; }
-            .brand { text-align: center; font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 3px; }
-            .title { text-align: center; font-size: 15px; font-weight: 700; letter-spacing: 0.4px; margin-bottom: 10px; }
-            .meta-top { display: flex; justify-content: space-between; border-top: 2px solid #0f172a; border-bottom: 1px solid #cbd5e1; padding: 6px 0; margin-bottom: 10px; font-size: 11px; }
-            .p-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
-            .p-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; background: #f8fafc; }
-            .p-title { font-weight: 700; font-size: 11px; margin-bottom: 4px; color: #0f172a; text-transform: uppercase; }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 10.5px; }
-            th { border-top: 2px solid #0f172a; border-bottom: 2px solid #0f172a; padding: 6px 5px; background: #f1f5f9; text-align: left; font-size: 10px; }
-            td { border-bottom: 1px solid #e2e8f0; padding: 5px 5px; vertical-align: top; }
-            .summary-bar { display: flex; justify-content: space-between; border-top: 2px solid #0f172a; border-bottom: 1px solid #cbd5e1; padding: 6px 4px; font-weight: 700; font-size: 11px; margin-bottom: 18px; }
-            .sign-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 24px; text-align: center; font-size: 11px; }
-            .sign-space { height: 50px; border-bottom: 1px dotted #64748b; }
-            @media print { body { padding: 8px; } }
-          </style>
-        </head>
-        <body>
-          <div class="bismillah">Bismillahirrahmanirrahim</div>
-          <div class="brand">KOPERASI NIAGA ABADI • ${escapeHtml(branchSubtitle)}</div>
-          <div class="title">LAPORAN CEK ANALISA STOK OPNAME (PROSES 1 VS 2)</div>
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Cek Analisa Opname - ${escapeHtml(selectedNoBuku || "OPNAME")}</title>
+<style>
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  body { font-family: Arial, Helvetica, sans-serif; color: #111827; padding: 20px; font-size: 11px; margin: 0; }
+  .bismillah { text-align: center; font-size: 13px; font-weight: 700; font-style: italic; letter-spacing: 0.3px; margin-bottom: 4px; color: #0f172a; }
+  .brand { text-align: center; font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 3px; }
+  .title { text-align: center; font-size: 15px; font-weight: 700; letter-spacing: 0.4px; margin-bottom: 10px; }
+  .meta-top { display: flex; justify-content: space-between; border-top: 2px solid #0f172a; border-bottom: 1px solid #cbd5e1; padding: 6px 0; margin-bottom: 10px; font-size: 11px; }
+  .p-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .p-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; background: #f8fafc; }
+  .p-title { font-weight: 700; font-size: 11px; margin-bottom: 4px; color: #0f172a; text-transform: uppercase; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-size: 10.5px; }
+  th { border-top: 2px solid #0f172a; border-bottom: 2px solid #0f172a; padding: 6px 5px; background: #f1f5f9; text-align: left; font-size: 10px; }
+  td { border-bottom: 1px solid #e2e8f0; padding: 5px 5px; vertical-align: top; }
+  .summary-bar { display: flex; justify-content: space-between; border-top: 2px solid #0f172a; border-bottom: 1px solid #cbd5e1; padding: 6px 4px; font-weight: 700; font-size: 11px; margin-bottom: 18px; }
+  .sign-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 24px; text-align: center; font-size: 11px; }
+  .sign-space { height: 50px; border-bottom: 1px dotted #64748b; }
+  @media print { body { padding: 8px; } }
+</style>
+</head>
+<body>
+  <div class="bismillah">Bismillahirrahmanirrahim</div>
+  <div class="brand">KOPERASI NIAGA ABADI • ${escapeHtml(branchSubtitle)}</div>
+  <div class="title">LAPORAN CEK ANALISA STOK OPNAME (PROSES 1 VS 2)</div>
 
-          <div class="meta-top">
-            <div>
-              <strong>No. Buku:</strong> ${escapeHtml(selectedNoBuku || "-")} &nbsp;|&nbsp;
-              <strong>Filter:</strong> ${escapeHtml(activeTab)}
-            </div>
-            <div>
-              <strong>Dicetak:</strong> ${getTodayDDMMYYYY()} &nbsp;|&nbsp;
-              <strong>Total Item:</strong> ${counts.total} (Sesuai: ${counts.sesuai}, <span style="color:#b91c1c;">Selisih: ${counts.selisih}</span>)
-            </div>
-          </div>
+  <div class="meta-top">
+    <div>
+      <strong>No. Buku:</strong> ${escapeHtml(selectedNoBuku || "-")} &nbsp;|&nbsp;
+      <strong>Filter:</strong> ${escapeHtml(activeTab)}
+    </div>
+    <div>
+      <strong>Dicetak:</strong> ${getTodayDDMMYYYY()} &nbsp;|&nbsp;
+      <strong>Total Item:</strong> ${counts.total} (Sesuai: ${counts.sesuai}, <span style="color:#b91c1c;">Selisih: ${counts.selisih}</span>)
+    </div>
+  </div>
 
-          <div class="p-grid">
-            <div class="p-box">
-              <div class="p-title">Proses 1 (${escapeHtml(headerP1 ? headerP1.status : "Belum Ada")})</div>
-              ${
-                headerP1
-                  ? `<div>Tanggal: <strong>${formatDateDDMMYYYY(headerP1.tgl_opname)}</strong></div>
-                     <div>Penulis: <strong>${escapeHtml(headerP1.penulis)}</strong> | Penghitung: <strong>${escapeHtml(headerP1.penghitung)}</strong> | Pengawas: <strong>${escapeHtml(headerP1.pengawas)}</strong></div>`
-                  : `<div style="color:#64748b;font-style:italic;">Belum ada data Proses 1</div>`
-              }
-            </div>
-            <div class="p-box">
-              <div class="p-title">Proses 2 (${escapeHtml(headerP2 ? headerP2.status : "Belum Ada")})</div>
-              ${
-                headerP2
-                  ? `<div>Tanggal: <strong>${formatDateDDMMYYYY(headerP2.tgl_opname)}</strong></div>
-                     <div>Penulis: <strong>${escapeHtml(headerP2.penulis)}</strong> | Penghitung: <strong>${escapeHtml(headerP2.penghitung)}</strong> | Pengawas: <strong>${escapeHtml(headerP2.pengawas)}</strong></div>`
-                  : `<div style="color:#64748b;font-style:italic;">Belum ada data Proses 2</div>`
-              }
-            </div>
-          </div>
+  <div class="p-grid">
+    <div class="p-box">
+      <div class="p-title">Proses 1 (${escapeHtml(headerP1 ? headerP1.status : "Belum Ada")})</div>
+      ${
+        headerP1
+          ? `<div>Tanggal: <strong>${formatDateDDMMYYYY(headerP1.tgl_opname)}</strong></div>
+             <div>Penulis: <strong>${escapeHtml(headerP1.penulis)}</strong> | Penghitung: <strong>${escapeHtml(headerP1.penghitung)}</strong> | Pengawas: <strong>${escapeHtml(headerP1.pengawas)}</strong></div>`
+          : `<div style="color:#64748b;font-style:italic;">Belum ada data Proses 1</div>`
+      }
+    </div>
+    <div class="p-box">
+      <div class="p-title">Proses 2 (${escapeHtml(headerP2 ? headerP2.status : "Belum Ada")})</div>
+      ${
+        headerP2
+          ? `<div>Tanggal: <strong>${formatDateDDMMYYYY(headerP2.tgl_opname)}</strong></div>
+             <div>Penulis: <strong>${escapeHtml(headerP2.penulis)}</strong> | Penghitung: <strong>${escapeHtml(headerP2.penghitung)}</strong> | Pengawas: <strong>${escapeHtml(headerP2.pengawas)}</strong></div>`
+          : `<div style="color:#64748b;font-style:italic;">Belum ada data Proses 2</div>`
+      }
+    </div>
+  </div>
 
-          <table>
-            <thead>
-              <tr>
-                <th style="width:28px;text-align:center;">NO</th>
-                <th>NAMA BARANG</th>
-                <th style="width:42px;text-align:center;">SAT</th>
-                <th style="width:66px;text-align:right;">HPP</th>
-                <th style="width:48px;text-align:right;">QTY P1</th>
-                <th style="width:48px;text-align:right;">QTY P2</th>
-                <th style="width:52px;text-align:right;">SELISIH</th>
-                <th style="width:76px;text-align:right;">SELISIH (RP)</th>
-                <th style="width:66px;text-align:center;">STATUS</th>
-                <th style="width:60px;text-align:center;border-left:1px solid #cbd5e1;">ACC</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rowsHtml}
-            </tbody>
-          </table>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:28px;text-align:center;">NO</th>
+        <th>NAMA BARANG</th>
+        <th style="width:42px;text-align:center;">SAT</th>
+        <th style="width:66px;text-align:right;">HPP</th>
+        <th style="width:48px;text-align:right;">QTY P1</th>
+        <th style="width:48px;text-align:right;">QTY P2</th>
+        <th style="width:52px;text-align:right;">SELISIH</th>
+        <th style="width:76px;text-align:right;">SELISIH (RP)</th>
+        <th style="width:66px;text-align:center;">STATUS</th>
+        <th style="width:60px;text-align:center;border-left:1px solid #cbd5e1;">ACC</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rowsHtml}
+    </tbody>
+  </table>
 
-          <div class="summary-bar">
-            <span>Total Qty P1: ${counts.totalQtyP1} &nbsp;|&nbsp; Total Qty P2: ${counts.totalQtyP2}</span>
-            <span style="color:${counts.totalSelisihRp !== 0 ? "#b91c1c" : "#0f172a"};">
-              Total Selisih (Rp): ${
-                counts.totalSelisihRp > 0
-                  ? `+Rp ${counts.totalSelisihRp.toLocaleString("id-ID")}`
-                  : `Rp ${counts.totalSelisihRp.toLocaleString("id-ID")}`
-              }
-            </span>
-          </div>
+  <div class="summary-bar">
+    <span>Total Qty P1: ${counts.totalQtyP1} &nbsp;|&nbsp; Total Qty P2: ${counts.totalQtyP2}</span>
+    <span style="color:${counts.totalSelisihRp !== 0 ? "#b91c1c" : "#0f172a"};">
+      Total Selisih (Rp): ${
+        counts.totalSelisihRp > 0
+          ? `+Rp ${counts.totalSelisihRp.toLocaleString("id-ID")}`
+          : `Rp ${counts.totalSelisihRp.toLocaleString("id-ID")}`
+      }
+    </span>
+  </div>
 
-          <div class="sign-grid">
-            <div><div>Penulis Proses 1</div><div class="sign-space"></div></div>
-            <div><div>Penulis Proses 2</div><div class="sign-space"></div></div>
-            <div><div>Pengawas</div><div class="sign-space"></div></div>
-            <div><div>Mengetahui / Admin</div><div class="sign-space"></div></div>
-          </div>
+  <div class="sign-grid">
+    <div><div>Penulis Proses 1</div><div class="sign-space"></div></div>
+    <div><div>Penulis Proses 2</div><div class="sign-space"></div></div>
+    <div><div>Pengawas</div><div class="sign-space"></div></div>
+    <div><div>Mengetahui / Admin</div><div class="sign-space"></div></div>
+  </div>
 
-          <script>window.onload = function() { window.print(); };</script>
-        </body>
-      </html>
-    `);
+  <script>window.onload = function() { window.print(); };</script>
+</body>
+</html>
+`);
     printWin.document.close();
   };
 
@@ -959,7 +1085,7 @@ export default function RekonsiliasiOpnamePage() {
         </title>
       </Head>
 
-      <div className="w-full w-full max-w-none px-3 sm:px-5 py-4 space-y-4 text-xs pb-24">
+      <div className="w-full max-w-none px-3 sm:px-5 py-4 space-y-4 text-xs pb-24">
         {/* Header Card */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -1009,6 +1135,31 @@ export default function RekonsiliasiOpnamePage() {
               </svg>
               Input Opname
             </Link>
+
+            {selectedNoBuku && headerP2 && (
+              <button
+                type="button"
+                onClick={handleSendAccToEditP2}
+                disabled={numericAccItems.length === 0}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white font-bold text-xs transition shadow-xs"
+                title="Terapkan nilai angka ACC ke Edit Proses 2"
+              >
+                <svg
+                  className="w-3.5 h-3.5"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2.2}
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+                  />
+                </svg>
+                Kirim ACC ke Edit P2 ({numericAccItems.length})
+              </button>
+            )}
 
             <button
               type="button"
@@ -1061,6 +1212,7 @@ export default function RekonsiliasiOpnamePage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              noBukuInputRef.current?.blur();
               void compareBook();
             }}
             className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
@@ -1081,12 +1233,36 @@ export default function RekonsiliasiOpnamePage() {
                   />
                 </svg>
                 <input
+                  ref={noBukuInputRef}
                   type="text"
+                  enterKeyHint="search"
                   value={noBukuInput}
                   onChange={(e) => setNoBukuInput(e.target.value)}
                   placeholder="Ketik atau pilih No Buku (BELUM GABUNG)..."
                   className="w-full px-2.5 py-2.5 bg-transparent text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none"
                 />
+                {noBukuInput && (
+                  <button
+                    type="button"
+                    onClick={() => setNoBukuInput("")}
+                    title="Hapus teks No Buku"
+                    className="p-1 mr-1 text-slate-400 hover:text-slate-600 shrink-0"
+                  >
+                    <svg
+                      className="w-4 h-4"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M6 18L18 6M6 6l12 12"
+                      />
+                    </svg>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowBookPopup((prev) => !prev)}
@@ -1126,18 +1302,50 @@ export default function RekonsiliasiOpnamePage() {
 
               {showBookPopup && (
                 <div className="absolute right-0 mt-2 w-full sm:w-96 bg-white rounded-2xl border border-slate-200 shadow-xl z-40 overflow-hidden">
-                  <div className="p-2.5 border-b border-slate-100 bg-slate-50 flex items-center justify-between gap-2">
-                    <input
-                      type="text"
-                      value={bookSearchQuery}
-                      onChange={(e) => setBookSearchQuery(e.target.value)}
-                      placeholder="Filter no buku..."
-                      className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-teal-500"
-                    />
+                  <div className="p-2.5 border-b border-slate-100 bg-slate-50 flex items-center gap-2">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        bookSearchInputRef.current?.blur();
+                      }}
+                      className="relative flex-1"
+                    >
+                      <input
+                        ref={bookSearchInputRef}
+                        type="text"
+                        enterKeyHint="search"
+                        value={bookSearchQuery}
+                        onChange={(e) => setBookSearchQuery(e.target.value)}
+                        placeholder="Cari no buku / tanggal..."
+                        className="w-full px-2.5 pr-7 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-teal-500"
+                      />
+                      {bookSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setBookSearchQuery("")}
+                          title="Reset pencarian buku"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                        >
+                          <svg
+                            className="w-3.5 h-3.5"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            strokeWidth={2}
+                          >
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              d="M6 18L18 6M6 6l12 12"
+                            />
+                          </svg>
+                        </button>
+                      )}
+                    </form>
                     <button
                       type="button"
                       onClick={() => setShowBookPopup(false)}
-                      className="p-1 text-slate-400 hover:text-slate-600"
+                      className="p-1 text-slate-400 hover:text-slate-600 shrink-0"
                     >
                       <svg
                         className="w-4 h-4"
@@ -1408,10 +1616,10 @@ export default function RekonsiliasiOpnamePage() {
           </div>
         )}
 
-        {/* Filter Tabs + Tabel Desktop + Card Mobile */}
+        {/* Filter Tabs + Menu Pencarian Barang + Tabel Desktop + Card Mobile */}
         {selectedNoBuku && (
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="p-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="p-3 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
@@ -1459,33 +1667,80 @@ export default function RekonsiliasiOpnamePage() {
                 </button>
               </div>
 
-              <div className="relative w-full sm:w-64">
-                <svg
-                  className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth={2}
+              <div className="flex items-center gap-2 w-full lg:w-auto">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    itemSearchInputRef.current?.blur();
+                  }}
+                  className="relative flex-1 lg:w-72"
                 >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"
+                  <svg
+                    className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"
+                    />
+                  </svg>
+                  <input
+                    ref={itemSearchInputRef}
+                    type="text"
+                    enterKeyHint="search"
+                    value={itemSearch}
+                    onChange={(e) => setItemSearch(e.target.value)}
+                    placeholder="Cari nama, kode barang, satuan..."
+                    className="w-full pl-8 pr-8 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-teal-500"
                   />
-                </svg>
-                <input
-                  type="text"
-                  value={itemSearch}
-                  onChange={(e) => setItemSearch(e.target.value)}
-                  placeholder="Cari nama barang..."
-                  className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:bg-white focus:outline-none focus:border-teal-500"
-                />
+                  {itemSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setItemSearch("")}
+                      title="Hapus pencarian barang"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    >
+                      <svg
+                        className="w-3.5 h-3.5"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                        strokeWidth={2}
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          d="M6 18L18 6M6 6l12 12"
+                        />
+                      </svg>
+                    </button>
+                  )}
+                </form>
+
+                {itemSearch.trim() !== "" && (
+                  <span className="text-[11px] font-bold text-teal-700 shrink-0">
+                    {filteredRows.length}/{comparisonRows.length}
+                  </span>
+                )}
               </div>
             </div>
 
             {filteredRows.length === 0 ? (
-              <div className="p-8 text-center text-slate-400">
-                Tidak ada data barang yang sesuai filter.
+              <div className="p-8 text-center text-slate-400 space-y-2">
+                <p>Tidak ada data barang yang sesuai filter.</p>
+                {itemSearch.trim() !== "" && (
+                  <button
+                    type="button"
+                    onClick={() => setItemSearch("")}
+                    className="inline-flex items-center px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs transition"
+                  >
+                    Reset Pencarian
+                  </button>
+                )}
               </div>
             ) : (
               <>
@@ -1508,7 +1763,7 @@ export default function RekonsiliasiOpnamePage() {
                           SELISIH (RP)
                         </th>
                         <th className="py-2.5 px-3 text-center">STATUS</th>
-                        <th className="py-2.5 px-3 text-center w-20 border-l border-slate-200">
+                        <th className="py-2.5 px-3 text-center w-28 border-l border-slate-200">
                           ACC
                         </th>
                       </tr>
@@ -1528,8 +1783,13 @@ export default function RekonsiliasiOpnamePage() {
                             <td className="py-2.5 px-3 text-center text-slate-400 font-mono">
                               {idx + 1}
                             </td>
-                            <td className="py-2.5 px-3 font-semibold text-slate-800">
-                              {row.nama_br}
+                            <td className="py-2.5 px-3">
+                              <div className="font-semibold text-slate-800">
+                                {row.nama_br}
+                              </div>
+                              <div className="text-[10px] font-mono text-blue-700">
+                                {row.kd_br}
+                              </div>
                             </td>
                             <td className="py-2.5 px-3 text-center text-slate-600">
                               {row.satuan}
@@ -1564,7 +1824,21 @@ export default function RekonsiliasiOpnamePage() {
                             <td className="py-2.5 px-3 text-center">
                               {renderStatusBadge(row.status)}
                             </td>
-                            <td className="py-2.5 px-3 text-center border-l border-slate-100"></td>
+                            <td className="py-1.5 px-2 text-center border-l border-slate-100">
+                              {isDiff ? (
+                                <input
+                                  type="text"
+                                  value={accValues[row.kd_br] ?? ""}
+                                  onChange={(e) =>
+                                    handleAccChange(row.kd_br, e.target.value)
+                                  }
+                                  placeholder="ACC..."
+                                  className="w-full px-2 py-1 text-center font-mono font-bold text-xs text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500/30"
+                                />
+                              ) : (
+                                <span className="text-slate-300">-</span>
+                              )}
+                            </td>
                           </tr>
                         );
                       })}
@@ -1585,8 +1859,11 @@ export default function RekonsiliasiOpnamePage() {
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="text-[10px] font-mono text-slate-500">
-                              #{idx + 1} • HPP: Rp{" "}
-                              {row.hpp.toLocaleString("id-ID")}
+                              #{idx + 1} •{" "}
+                              <span className="text-blue-700 font-semibold">
+                                {row.kd_br}
+                              </span>{" "}
+                              • HPP: Rp {row.hpp.toLocaleString("id-ID")}
                             </p>
                             <p className="font-extrabold text-slate-900 text-xs leading-snug">
                               {row.nama_br}
@@ -1625,6 +1902,23 @@ export default function RekonsiliasiOpnamePage() {
                             </p>
                           </div>
                         </div>
+
+                        {isDiff && (
+                          <div className="flex items-center gap-2 pt-0.5">
+                            <label className="text-[11px] font-bold text-slate-600 shrink-0">
+                              ACC :
+                            </label>
+                            <input
+                              type="text"
+                              value={accValues[row.kd_br] ?? ""}
+                              onChange={(e) =>
+                                handleAccChange(row.kd_br, e.target.value)
+                              }
+                              placeholder="Input ACC..."
+                              className="flex-1 px-2.5 py-1.5 font-mono font-bold text-xs text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-teal-500"
+                            />
+                          </div>
+                        )}
                       </div>
                     );
                   })}

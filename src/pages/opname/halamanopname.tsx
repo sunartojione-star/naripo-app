@@ -71,10 +71,22 @@ interface SavedOpnameSummary {
   status: string;
 }
 
+interface PendingAccTransfer {
+  no_buku: string;
+  items: {
+    kd_br: string;
+    nama_br: string;
+    satuan: string;
+    hpp: number;
+    qty: number;
+  }[];
+}
+
 type OpnameStage = 1 | 2;
 type FormMode = "create" | "edit";
 
 const QUICK_PAGE_STEP = 5;
+const PENDING_ACC_STORAGE_KEY = "rekonsiliasi_pending_acc_p2";
 
 const getTodayLocalDate = (): string => {
   const now = new Date();
@@ -164,12 +176,15 @@ export default function HalamanOpname() {
 
   // Detail / Grid Items State
   const [items, setItems] = useState<DetailItem[]>([]);
+  const [itemListSearch, setItemListSearch] = useState<string>("");
 
   // Ref Tabel & Input
   const tableContainerRef = useRef<HTMLDivElement>(null);
   const quickInputRef = useRef<HTMLInputElement>(null);
   const modalQuickInputRef = useRef<HTMLInputElement>(null);
   const editSearchInputRef = useRef<HTMLInputElement>(null);
+  const itemSearchInputRef = useRef<HTMLInputElement>(null);
+  const handledQueryEditRef = useRef<string>("");
   const mobileQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const desktopQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const quickOptionRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -599,13 +614,20 @@ export default function HalamanOpname() {
     setQuickKeyword("");
     setQuickResults([]);
     setShowQuickDropdown(false);
+    setItemListSearch("");
     applyDraftFromStorage(opnameStage);
     focusQuickInput();
   };
 
-  // Muat detail buku dari /master-opname/details?no_buku=... (aman untuk '/' seperti BK CCC 06/12/2026)
-  const handleSelectBookForEdit = async (book: SavedOpnameSummary) => {
-    if (opnameStage !== 2) return;
+  // Muat detail buku Proses 2 untuk diedit (bisa dipanggil dari Modal Edit maupun dari ?edit_no_buku=...)
+  const loadBookForEditByNoBuku = async (
+    targetNoBuku: string,
+    fallbackBook?: SavedOpnameSummary,
+    applyPendingAcc = false
+  ) => {
+    const cleanNoBuku = targetNoBuku.trim().toUpperCase();
+    if (!cleanNoBuku) return;
+
     const token =
       localStorage.getItem("token") || localStorage.getItem("auth_token");
     if (!token) return;
@@ -616,12 +638,12 @@ export default function HalamanOpname() {
         Accept: "application/json",
         Authorization: `Bearer ${token}`,
       };
-      const hasSlash = book.no_buku.includes("/");
+      const hasSlash = cleanNoBuku.includes("/");
       const queryUrl = `${apiUrl}/master-opname/details?no_buku=${encodeURIComponent(
-        book.no_buku
+        cleanNoBuku
       )}`;
       const pathUrl = `${apiUrl}/master-opname/${encodeURIComponent(
-        book.no_buku
+        cleanNoBuku
       )}/details`;
 
       let res: Response;
@@ -645,15 +667,15 @@ export default function HalamanOpname() {
           title: "Gagal Memuat Data",
           message:
             json?.message ||
-            `Gagal mengambil detail opname No. Buku "${book.no_buku}" (HTTP ${res.status}).`,
+            `Gagal mengambil detail opname No. Buku "${cleanNoBuku}" (HTTP ${res.status}).`,
         });
         return;
       }
 
-      const header = json?.header || book;
+      const header = json?.header || fallbackBook || {};
       const rawDetails = Array.isArray(json?.data) ? json.data : [];
 
-      const loadedItems: DetailItem[] = rawDetails.map(
+      let loadedItems: DetailItem[] = rawDetails.map(
         (d: any, idx: number) => {
           const hppVal = Number(d?.nilai ?? d?.harga ?? d?.hpp ?? 0) || 0;
           const qtyVal = Number(d?.qty ?? d?.QTY ?? 0) || 0;
@@ -675,25 +697,97 @@ export default function HalamanOpname() {
         }
       );
 
+      let appliedAccCount = 0;
+      if (applyPendingAcc) {
+        try {
+          const rawPending = localStorage.getItem(PENDING_ACC_STORAGE_KEY);
+          if (rawPending) {
+            const parsed: PendingAccTransfer = JSON.parse(rawPending);
+            if (
+              parsed &&
+              String(parsed.no_buku || "").trim().toUpperCase() ===
+                cleanNoBuku &&
+              Array.isArray(parsed.items)
+            ) {
+              const accByCode = new Map(
+                parsed.items.map((it) => [it.kd_br.trim(), it])
+              );
+              const seenCodes = new Set<string>();
+
+              loadedItems = loadedItems.map((item) => {
+                const code = item.kd_br.trim();
+                seenCodes.add(code);
+                const accEntry = accByCode.get(code);
+                if (!accEntry) return item;
+                appliedAccCount += 1;
+                return {
+                  ...item,
+                  qty: accEntry.qty,
+                  sub_total: item.hpp * accEntry.qty,
+                };
+              });
+
+              for (const accEntry of parsed.items) {
+                const code = accEntry.kd_br.trim();
+                if (!code || seenCodes.has(code)) continue;
+                appliedAccCount += 1;
+                loadedItems.push({
+                  no_urut: loadedItems.length + 1,
+                  kd_br: code,
+                  nama_br: accEntry.nama_br,
+                  satuan: accEntry.satuan,
+                  hpp: accEntry.hpp,
+                  qty: accEntry.qty,
+                  sub_total: accEntry.hpp * accEntry.qty,
+                });
+              }
+
+              localStorage.removeItem(PENDING_ACC_STORAGE_KEY);
+            }
+          }
+        } catch (err) {
+          console.error("Gagal menerapkan nilai ACC:", err);
+        }
+      }
+
+      setOpnameStage(2);
       setFormMode("edit");
-      setEditingNoBuku(book.no_buku);
-      setNoBuku(book.no_buku);
+      setEditingNoBuku(cleanNoBuku);
+      setNoBuku(cleanNoBuku);
       setNoBukuExists(false);
       setStage1ExistsForP2(null);
       setTanggal(
         normalizeDateInput(
-          header?.tgl_opname || header?.tanggal || book.tgl_opname
+          header?.tgl_opname || header?.tanggal || fallbackBook?.tgl_opname
         )
       );
-      setPenulis(String(header?.penulis ?? book.penulis ?? "").toUpperCase());
-      setPenghitung(
-        String(header?.penghitung ?? book.penghitung ?? "").toUpperCase()
+      setPenulis(
+        String(header?.penulis ?? fallbackBook?.penulis ?? "").toUpperCase()
       );
-      setPengawas(String(header?.pengawas ?? book.pengawas ?? "").toUpperCase());
-      setCatatan(String(header?.Ket ?? header?.ket ?? book.ket ?? "-") || "-");
+      setPenghitung(
+        String(
+          header?.penghitung ?? fallbackBook?.penghitung ?? ""
+        ).toUpperCase()
+      );
+      setPengawas(
+        String(header?.pengawas ?? fallbackBook?.pengawas ?? "").toUpperCase()
+      );
+      setCatatan(
+        String(header?.Ket ?? header?.ket ?? fallbackBook?.ket ?? "-") || "-"
+      );
       setItems(loadedItems);
+      setItemListSearch("");
       setShowEditPickerModal(false);
-      focusQuickInput();
+
+      if (appliedAccCount > 0) {
+        setSaveFeedbackModal({
+          type: "success",
+          title: "Nilai ACC Diterapkan ke Edit",
+          message: `${appliedAccCount} item dari Cek Analisa berhasil dimasukkan ke Edit Proses 2 (${cleanNoBuku}). Periksa kembali lalu klik "Simpan Perubahan (Proses 2)".`,
+        });
+      } else {
+        focusQuickInput();
+      }
     } catch (err) {
       console.error("Error muat detail edit:", err);
       setSaveFeedbackModal({
@@ -706,6 +800,30 @@ export default function HalamanOpname() {
       setLoadingEditDetails(false);
     }
   };
+
+  // Muat detail buku dari /master-opname/details?no_buku=... (aman untuk '/' seperti BK CCC 06/12/2026)
+  const handleSelectBookForEdit = async (book: SavedOpnameSummary) => {
+    if (opnameStage !== 2) return;
+    await loadBookForEditByNoBuku(book.no_buku, book, false);
+  };
+
+  // Otomatis masuk ke Mode Edit Proses 2 jika dibuka dari Cek Analisa (?edit_no_buku=...&apply_acc=1)
+  useEffect(() => {
+    if (!isMounted || !authChecked || !router.isReady) return;
+    const rawEditNoBuku =
+      typeof router.query.edit_no_buku === "string"
+        ? router.query.edit_no_buku.trim()
+        : "";
+    if (!rawEditNoBuku) return;
+
+    const applyAcc = router.query.apply_acc === "1";
+    const key = `${rawEditNoBuku}|${applyAcc ? "1" : "0"}`;
+    if (handledQueryEditRef.current === key) return;
+    handledQueryEditRef.current = key;
+
+    saveCurrentCreateDraft(opnameStage);
+    void loadBookForEditByNoBuku(rawEditNoBuku, undefined, applyAcc);
+  }, [isMounted, authChecked, router.isReady, router.query]);
 
   const handleStageChange = (nextStage: OpnameStage) => {
     if (nextStage === opnameStage || loading || loadingEditDetails) return;
@@ -720,6 +838,7 @@ export default function HalamanOpname() {
     setQuickKeyword("");
     setQuickResults([]);
     setShowQuickDropdown(false);
+    setItemListSearch("");
 
     applyDraftFromStorage(nextStage);
     setOpnameStage(nextStage);
@@ -861,6 +980,7 @@ export default function HalamanOpname() {
     };
 
     setItems((prev) => [...prev, newItem]);
+    setItemListSearch("");
     setQuickKeyword("");
     setQuickResults([]);
     setShowQuickDropdown(false);
@@ -1236,6 +1356,24 @@ export default function HalamanOpname() {
   const grandTotal = items.reduce((acc, curr) => acc + curr.sub_total, 0);
   const totalQty = items.reduce((acc, item) => acc + (item.qty || 0), 0);
 
+  const trimmedItemListSearch = itemListSearch.trim().toLowerCase();
+  const indexedItems = items.map((item, originalIndex) => ({
+    item,
+    originalIndex,
+  }));
+  const filteredIndexedItems = trimmedItemListSearch
+    ? indexedItems.filter(({ item }) => {
+        const kd = (item.kd_br || "").toLowerCase();
+        const nama = (item.nama_br || "").toLowerCase();
+        const sat = (item.satuan || "").toLowerCase();
+        return (
+          kd.includes(trimmedItemListSearch) ||
+          nama.includes(trimmedItemListSearch) ||
+          sat.includes(trimmedItemListSearch)
+        );
+      })
+    : indexedItems;
+
   const handleDownloadPdf = () => {
     if (items.length === 0) {
       setSaveFeedbackModal({
@@ -1434,6 +1572,7 @@ export default function HalamanOpname() {
           setStage1ExistsForP2(null);
           setCatatan("-");
         }
+        setItemListSearch("");
 
         if (opnameStage === 2) {
           loadP1BookOptions();
@@ -1606,7 +1745,7 @@ export default function HalamanOpname() {
 
       {/* TAMPILAN LAYAR NORMAL (TEMA TERANG SESUAI PROSES 1 / PROSES 2 / EDIT) */}
       <div
-        className={`no-print w-full max-w-nonepx-2 sm:px-4 py-3 sm:py-6 pb-24 lg:pb-8 text-slate-800 rounded-2xl shadow-sm border overflow-x-hidden transition-colors duration-200 ${stageTheme.pageBg}`}
+        className={`no-print w-full max-w-none px-2 sm:px-4 py-3 sm:py-6 pb-24 lg:pb-8 text-slate-800 rounded-2xl shadow-sm border overflow-x-hidden transition-colors duration-200 ${stageTheme.pageBg}`}
       >
         {/* Header Title & Pemilih Proses 1 / Proses 2 + Mode Edit (Khusus Proses 2) */}
         <div
@@ -2031,15 +2170,60 @@ export default function HalamanOpname() {
           </div>
         </div>
 
-        {/* Info Jumlah Barang Dihitung */}
-        <div className="flex items-center justify-between text-[11px] sm:text-xs text-slate-600 px-1 mb-2">
-          <span className="font-semibold">
-            Daftar Barang Dihitung (Proses {opnameStage}
-            {isEditMode ? ` • Edit ${editingNoBuku}` : ""})
-          </span>
-          <span className={`font-bold ${stageTheme.accentText}`}>
-            {items.length} Item ({formatAngka(totalQty)} Qty)
-          </span>
+        {/* Info Jumlah Barang Dihitung & Pencarian di Daftar Barang Dihitung */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1 mb-2">
+          <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-600">
+            <span className="font-semibold">
+              Daftar Barang Dihitung (Proses {opnameStage}
+              {isEditMode ? ` • Edit ${editingNoBuku}` : ""})
+            </span>
+            <span className={`font-bold sm:hidden ${stageTheme.accentText}`}>
+              {trimmedItemListSearch
+                ? `${filteredIndexedItems.length}/${items.length} Item`
+                : `${items.length} Item (${formatAngka(totalQty)} Qty)`}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-3">
+            {items.length > 0 && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  itemSearchInputRef.current?.blur();
+                }}
+                className="relative flex-1 sm:w-64 md:w-72"
+              >
+                <FiSearch className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={itemSearchInputRef}
+                  type="text"
+                  enterKeyHint="search"
+                  value={itemListSearch}
+                  onChange={(e) => setItemListSearch(e.target.value)}
+                  placeholder="Cari di daftar dihitung..."
+                  className={`w-full bg-white border border-slate-300 rounded-lg pl-8 pr-7 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none ${stageTheme.inputFocus}`}
+                />
+                {itemListSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setItemListSearch("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    title="Reset pencarian daftar"
+                  >
+                    <FiX className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </form>
+            )}
+
+            <span
+              className={`hidden sm:inline font-bold text-xs shrink-0 ${stageTheme.accentText}`}
+            >
+              {trimmedItemListSearch
+                ? `Tampil ${filteredIndexedItems.length} dari ${items.length} Item`
+                : `${items.length} Item (${formatAngka(totalQty)} Qty)`}
+            </span>
+          </div>
         </div>
 
         {/* TAMPILAN HP: Daftar Kartu Opname */}
@@ -2050,18 +2234,24 @@ export default function HalamanOpname() {
             >
               Belum ada barang. Scan barcode atau ketik nama/kode di atas.
             </div>
+          ) : filteredIndexedItems.length === 0 ? (
+            <div
+              className={`rounded-xl border bg-white p-5 text-center text-xs text-slate-500 ${stageTheme.formBorder}`}
+            >
+              Tidak ada barang di daftar yang cocok dengan &quot;{itemListSearch}&quot;.
+            </div>
           ) : (
-            items.map((item, idx) => (
+            filteredIndexedItems.map(({ item, originalIndex }) => (
               <div
-                key={`m-${item.kd_br}-${idx}`}
-                onClick={() => handleOpenActionModal(idx)}
+                key={`m-${item.kd_br}-${originalIndex}`}
+                onClick={() => handleOpenActionModal(originalIndex)}
                 className={`rounded-xl border bg-white p-2.5 space-y-2 shadow-xs active:bg-slate-50 ${stageTheme.formBorder}`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 text-[10px] font-mono">
                       <span className={`font-bold ${stageTheme.accentText}`}>
-                        #{idx + 1}
+                        #{originalIndex + 1}
                       </span>
                       <span className="text-blue-700 font-semibold">
                         {item.kd_br}
@@ -2091,7 +2281,7 @@ export default function HalamanOpname() {
                   >
                     <button
                       type="button"
-                      onClick={() => handleQtyAdjust(idx, -1)}
+                      onClick={() => handleQtyAdjust(originalIndex, -1)}
                       className="bg-fuchsia-50 hover:bg-fuchsia-100 text-fuchsia-700 border border-fuchsia-300 rounded w-6 h-7 flex items-center justify-center"
                     >
                       <FiMinus className="w-3 h-3" />
@@ -2105,7 +2295,7 @@ export default function HalamanOpname() {
                     >
                       <input
                         ref={(el) => {
-                          mobileQtyInputRefs.current[idx] = el;
+                          mobileQtyInputRefs.current[originalIndex] = el;
                         }}
                         type="text"
                         inputMode="numeric"
@@ -2113,7 +2303,9 @@ export default function HalamanOpname() {
                         maxLength={4}
                         value={item.qty}
                         onFocus={(e) => e.target.select()}
-                        onChange={(e) => handleQtyChange(idx, e.target.value)}
+                        onChange={(e) =>
+                          handleQtyChange(originalIndex, e.target.value)
+                        }
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.keyCode === 13) {
                             e.preventDefault();
@@ -2125,7 +2317,7 @@ export default function HalamanOpname() {
                     </form>
                     <button
                       type="button"
-                      onClick={() => handleQtyAdjust(idx, 1)}
+                      onClick={() => handleQtyAdjust(originalIndex, 1)}
                       className="bg-fuchsia-50 hover:bg-fuchsia-100 text-fuchsia-700 border border-fuchsia-300 rounded w-6 h-7 flex items-center justify-center"
                     >
                       <FiPlus className="w-3 h-3" />
@@ -2188,17 +2380,26 @@ export default function HalamanOpname() {
                     Belum ada barang. Scan barcode atau ketik nama/kode di atas.
                   </td>
                 </tr>
+              ) : filteredIndexedItems.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="p-6 text-center text-slate-500 text-xs md:text-sm"
+                  >
+                    Tidak ada barang di daftar yang cocok dengan &quot;{itemListSearch}&quot;.
+                  </td>
+                </tr>
               ) : (
-                items.map((item, idx) => (
+                filteredIndexedItems.map(({ item, originalIndex }) => (
                   <tr
-                    key={`${item.kd_br}-${idx}`}
-                    onClick={() => handleOpenActionModal(idx)}
+                    key={`${item.kd_br}-${originalIndex}`}
+                    onClick={() => handleOpenActionModal(originalIndex)}
                     className="hover:bg-slate-50 cursor-pointer transition-colors border-b border-slate-100"
                   >
                     <td
                       className={`p-2 border-r border-slate-100 text-center bg-slate-50 font-bold ${stageTheme.accentText}`}
                     >
-                      {idx + 1}
+                      {originalIndex + 1}
                     </td>
                     <td
                       className="p-2 border-r border-slate-100 text-blue-700 font-mono font-medium"
@@ -2224,7 +2425,7 @@ export default function HalamanOpname() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleQtyAdjust(idx, -1);
+                            handleQtyAdjust(originalIndex, -1);
                           }}
                           className="bg-white hover:bg-fuchsia-100 text-fuchsia-700 border border-fuchsia-300 rounded w-6 h-7 flex items-center justify-center text-[10px] shrink-0"
                           title="Kurangi 1"
@@ -2242,7 +2443,7 @@ export default function HalamanOpname() {
                         >
                           <input
                             ref={(el) => {
-                              desktopQtyInputRefs.current[idx] = el;
+                              desktopQtyInputRefs.current[originalIndex] = el;
                             }}
                             type="text"
                             inputMode="numeric"
@@ -2252,7 +2453,7 @@ export default function HalamanOpname() {
                             onClick={(e) => e.stopPropagation()}
                             onFocus={(e) => e.target.select()}
                             onChange={(e) =>
-                              handleQtyChange(idx, e.target.value)
+                              handleQtyChange(originalIndex, e.target.value)
                             }
                             onKeyDown={(e) => {
                               if (e.key === "Enter" || e.keyCode === 13) {
@@ -2269,7 +2470,7 @@ export default function HalamanOpname() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleQtyAdjust(idx, 1);
+                            handleQtyAdjust(originalIndex, 1);
                           }}
                           className="bg-white hover:bg-fuchsia-100 text-fuchsia-700 border border-fuchsia-300 rounded w-6 h-7 flex items-center justify-center text-[10px] shrink-0"
                           title="Tambah 1"
