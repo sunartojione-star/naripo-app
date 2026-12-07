@@ -88,6 +88,9 @@ type FormMode = "create" | "edit";
 const QUICK_PAGE_STEP = 5;
 const PENDING_ACC_STORAGE_KEY = "rekonsiliasi_pending_acc_p2";
 
+const stripDisallowedSlash = (val: string): string =>
+  val.replace(/[\/\\]/g, "");
+
 const getTodayLocalDate = (): string => {
   const now = new Date();
   const year = now.getFullYear();
@@ -147,17 +150,20 @@ export default function HalamanOpname() {
   // Tahap Opname: Proses 1 (/master-opname-2) atau Proses 2 (/master-opname)
   const [opnameStage, setOpnameStage] = useState<OpnameStage>(1);
 
-  // Mode Form: Input Baru (create) atau Edit Opname Tersimpan (khusus Proses 2 / master-opname)
+  // Mode Form: Input Baru (create) atau Edit Opname Tersimpan (Proses 1 & Proses 2)
   const [formMode, setFormMode] = useState<FormMode>("create");
   const [editingNoBuku, setEditingNoBuku] = useState<string | null>(null);
 
-  // Modal Pilih Buku untuk Edit
+  // Modal Riwayat / Pilih Buku untuk Edit (dan Hapus khusus Proses 1)
   const [showEditPickerModal, setShowEditPickerModal] =
     useState<boolean>(false);
   const [editBookList, setEditBookList] = useState<SavedOpnameSummary[]>([]);
   const [editBookSearch, setEditBookSearch] = useState<string>("");
   const [loadingEditBooks, setLoadingEditBooks] = useState<boolean>(false);
   const [loadingEditDetails, setLoadingEditDetails] = useState<boolean>(false);
+  const [deleteBookTarget, setDeleteBookTarget] =
+    useState<SavedOpnameSummary | null>(null);
+  const [deletingBook, setDeletingBook] = useState<boolean>(false);
 
   // Header State
   const [noBuku, setNoBuku] = useState<string>("");
@@ -173,6 +179,7 @@ export default function HalamanOpname() {
   const [penghitung, setPenghitung] = useState<string>("");
   const [pengawas, setPengawas] = useState<string>("");
   const [catatan, setCatatan] = useState<string>("-");
+  const [slashWarning, setSlashWarning] = useState<boolean>(false);
 
   // Detail / Grid Items State
   const [items, setItems] = useState<DetailItem[]>([]);
@@ -185,6 +192,7 @@ export default function HalamanOpname() {
   const editSearchInputRef = useRef<HTMLInputElement>(null);
   const itemSearchInputRef = useRef<HTMLInputElement>(null);
   const handledQueryEditRef = useRef<string>("");
+  const slashWarnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mobileQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const desktopQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const quickOptionRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -220,6 +228,35 @@ export default function HalamanOpname() {
   const rawApiUrl =
     process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api";
   const apiUrl = rawApiUrl.replace(/\/$/, "");
+
+  const triggerSlashWarning = () => {
+    setSlashWarning(true);
+    if (slashWarnTimerRef.current) {
+      clearTimeout(slashWarnTimerRef.current);
+    }
+    slashWarnTimerRef.current = setTimeout(() => {
+      setSlashWarning(false);
+    }, 3500);
+  };
+
+  const handleSafeHeaderChange = (
+    rawValue: string,
+    setter: (v: string) => void
+  ) => {
+    if (/[\/\\]/.test(rawValue)) {
+      triggerSlashWarning();
+    }
+    setter(stripDisallowedSlash(rawValue));
+  };
+
+  const handleBlockSlashKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>
+  ) => {
+    if (e.key === "/" || e.key === "\\") {
+      e.preventDefault();
+      triggerSlashWarning();
+    }
+  };
 
   const formatAngka = (val: number | string | undefined | null) => {
     if (!val && val !== 0) return "0";
@@ -262,11 +299,11 @@ export default function HalamanOpname() {
 
     try {
       const parsed = JSON.parse(savedData);
-      setNoBuku(parsed.noBuku || "");
+      setNoBuku(stripDisallowedSlash(parsed.noBuku || ""));
       setTanggal(today);
-      setPenulis(parsed.penulis || "");
-      setPenghitung(parsed.penghitung || "");
-      setPengawas(parsed.pengawas || "");
+      setPenulis(stripDisallowedSlash(parsed.penulis || ""));
+      setPenghitung(stripDisallowedSlash(parsed.penghitung || ""));
+      setPengawas(stripDisallowedSlash(parsed.pengawas || ""));
       setCatatan(parsed.catatan || "-");
       if (parsed.items && Array.isArray(parsed.items)) {
         const filledOnly = parsed.items
@@ -357,6 +394,7 @@ export default function HalamanOpname() {
         showQuickDropdown ||
         showSaveConfirmModal ||
         showEditPickerModal ||
+        deleteBookTarget !== null ||
         saveFeedbackModal !== null
       ) {
         return;
@@ -379,6 +417,7 @@ export default function HalamanOpname() {
     showQuickDropdown,
     showSaveConfirmModal,
     showEditPickerModal,
+    deleteBookTarget,
     saveFeedbackModal,
   ]);
 
@@ -415,6 +454,9 @@ export default function HalamanOpname() {
     return () => {
       if (quickSearchTimerRef.current) {
         clearTimeout(quickSearchTimerRef.current);
+      }
+      if (slashWarnTimerRef.current) {
+        clearTimeout(slashWarnTimerRef.current);
       }
       quickAbortRef.current?.abort();
       if (html5QrCodeRef.current) {
@@ -540,14 +582,18 @@ export default function HalamanOpname() {
     }
   }, [isMounted, authChecked, opnameStage]);
 
-  // Ambil daftar Master Opname (khusus Proses 2) yang bisa diedit
-  const loadEditableBooks = async (keyword = "") => {
+  // Ambil daftar Riwayat Master Opname (Proses 1 atau Proses 2) yang bisa diedit
+  const loadEditableBooks = async (
+    keyword = "",
+    stage: OpnameStage = opnameStage
+  ) => {
     const token =
       localStorage.getItem("token") || localStorage.getItem("auth_token");
     if (!token) return;
 
     setLoadingEditBooks(true);
     try {
+      const endpoint = getStageEndpoint(stage);
       const params = new URLSearchParams({
         status: "BELUM GABUNG",
         limit: "100",
@@ -556,7 +602,7 @@ export default function HalamanOpname() {
         params.set("search", keyword.trim());
       }
 
-      const res = await fetch(`${apiUrl}/master-opname?${params.toString()}`, {
+      const res = await fetch(`${apiUrl}/${endpoint}?${params.toString()}`, {
         headers: {
           Accept: "application/json",
           Authorization: `Bearer ${token}`,
@@ -588,25 +634,25 @@ export default function HalamanOpname() {
 
       setEditBookList(mapped.filter((b) => b.no_buku !== ""));
     } catch (err) {
-      console.error("Gagal memuat daftar buku untuk edit:", err);
+      console.error("Gagal memuat riwayat buku opname:", err);
       setEditBookList([]);
     } finally {
       setLoadingEditBooks(false);
     }
   };
 
-  // Buka Modal Pilih Buku Edit (khusus Proses 2 / master-opname)
+  // Buka Modal Riwayat / Pilih Buku Edit (Proses 1 & Proses 2)
   const handleOpenEditMode = () => {
-    if (opnameStage !== 2 || loading || loadingEditDetails) return;
-    saveCurrentCreateDraft(2);
+    if (loading || loadingEditDetails || deletingBook) return;
+    saveCurrentCreateDraft(opnameStage);
     setEditBookSearch("");
     setShowEditPickerModal(true);
-    loadEditableBooks("");
+    loadEditableBooks("", opnameStage);
   };
 
   // Kembali ke mode Input Baru
   const handleSwitchToCreateMode = () => {
-    if (loading || loadingEditDetails) return;
+    if (loading || loadingEditDetails || deletingBook) return;
     setFormMode("create");
     setEditingNoBuku(null);
     setNoBukuExists(false);
@@ -619,11 +665,12 @@ export default function HalamanOpname() {
     focusQuickInput();
   };
 
-  // Muat detail buku Proses 2 untuk diedit (bisa dipanggil dari Modal Edit maupun dari ?edit_no_buku=...)
+  // Muat detail buku (Proses 1 atau Proses 2) untuk diedit
   const loadBookForEditByNoBuku = async (
     targetNoBuku: string,
     fallbackBook?: SavedOpnameSummary,
-    applyPendingAcc = false
+    applyPendingAcc = false,
+    targetStage: OpnameStage = opnameStage
   ) => {
     const cleanNoBuku = targetNoBuku.trim().toUpperCase();
     if (!cleanNoBuku) return;
@@ -632,6 +679,7 @@ export default function HalamanOpname() {
       localStorage.getItem("token") || localStorage.getItem("auth_token");
     if (!token) return;
 
+    const endpoint = getStageEndpoint(targetStage);
     setLoadingEditDetails(true);
     try {
       const headers = {
@@ -639,10 +687,10 @@ export default function HalamanOpname() {
         Authorization: `Bearer ${token}`,
       };
       const hasSlash = cleanNoBuku.includes("/");
-      const queryUrl = `${apiUrl}/master-opname/details?no_buku=${encodeURIComponent(
+      const queryUrl = `${apiUrl}/${endpoint}/details?no_buku=${encodeURIComponent(
         cleanNoBuku
       )}`;
-      const pathUrl = `${apiUrl}/master-opname/${encodeURIComponent(
+      const pathUrl = `${apiUrl}/${endpoint}/${encodeURIComponent(
         cleanNoBuku
       )}/details`;
 
@@ -667,7 +715,7 @@ export default function HalamanOpname() {
           title: "Gagal Memuat Data",
           message:
             json?.message ||
-            `Gagal mengambil detail opname No. Buku "${cleanNoBuku}" (HTTP ${res.status}).`,
+            `Gagal mengambil detail opname Proses ${targetStage} No. Buku "${cleanNoBuku}" (HTTP ${res.status}).`,
         });
         return;
       }
@@ -698,7 +746,7 @@ export default function HalamanOpname() {
       );
 
       let appliedAccCount = 0;
-      if (applyPendingAcc) {
+      if (applyPendingAcc && targetStage === 2) {
         try {
           const rawPending = localStorage.getItem(PENDING_ACC_STORAGE_KEY);
           if (rawPending) {
@@ -750,7 +798,7 @@ export default function HalamanOpname() {
         }
       }
 
-      setOpnameStage(2);
+      setOpnameStage(targetStage);
       setFormMode("edit");
       setEditingNoBuku(cleanNoBuku);
       setNoBuku(cleanNoBuku);
@@ -762,15 +810,21 @@ export default function HalamanOpname() {
         )
       );
       setPenulis(
-        String(header?.penulis ?? fallbackBook?.penulis ?? "").toUpperCase()
+        stripDisallowedSlash(
+          String(header?.penulis ?? fallbackBook?.penulis ?? "").toUpperCase()
+        )
       );
       setPenghitung(
-        String(
-          header?.penghitung ?? fallbackBook?.penghitung ?? ""
-        ).toUpperCase()
+        stripDisallowedSlash(
+          String(
+            header?.penghitung ?? fallbackBook?.penghitung ?? ""
+          ).toUpperCase()
+        )
       );
       setPengawas(
-        String(header?.pengawas ?? fallbackBook?.pengawas ?? "").toUpperCase()
+        stripDisallowedSlash(
+          String(header?.pengawas ?? fallbackBook?.pengawas ?? "").toUpperCase()
+        )
       );
       setCatatan(
         String(header?.Ket ?? header?.ket ?? fallbackBook?.ket ?? "-") || "-"
@@ -801,10 +855,89 @@ export default function HalamanOpname() {
     }
   };
 
-  // Muat detail buku dari /master-opname/details?no_buku=... (aman untuk '/' seperti BK CCC 06/12/2026)
   const handleSelectBookForEdit = async (book: SavedOpnameSummary) => {
-    if (opnameStage !== 2) return;
-    await loadBookForEditByNoBuku(book.no_buku, book, false);
+    await loadBookForEditByNoBuku(book.no_buku, book, false, opnameStage);
+  };
+
+  // Hapus data opname tersimpan dari Riwayat (khusus Proses 1)
+  const executeDeleteBook = async () => {
+    if (!deleteBookTarget || deletingBook || opnameStage !== 1) return;
+    const token =
+      localStorage.getItem("token") || localStorage.getItem("auth_token");
+    if (!token) return;
+
+    const cleanNoBuku = deleteBookTarget.no_buku.trim().toUpperCase();
+    const endpoint = getStageEndpoint(opnameStage);
+    const hasSlash = cleanNoBuku.includes("/");
+    const queryUrl = `${apiUrl}/${endpoint}?no_buku=${encodeURIComponent(
+      cleanNoBuku
+    )}`;
+    const pathUrl = `${apiUrl}/${endpoint}/${encodeURIComponent(cleanNoBuku)}`;
+
+    setDeletingBook(true);
+    try {
+      const headers = {
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+      };
+
+      let res: Response;
+      try {
+        res = await fetch(hasSlash ? queryUrl : pathUrl, {
+          method: "DELETE",
+          headers,
+        });
+        if (!res.ok && res.status === 404) {
+          res = await fetch(hasSlash ? pathUrl : queryUrl, {
+            method: "DELETE",
+            headers,
+          });
+        }
+      } catch (primaryErr) {
+        if (!hasSlash) {
+          res = await fetch(queryUrl, { method: "DELETE", headers });
+        } else {
+          throw primaryErr;
+        }
+      }
+
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success !== false) {
+        setEditBookList((prev) =>
+          prev.filter((b) => b.no_buku !== cleanNoBuku)
+        );
+        if (formMode === "edit" && editingNoBuku === cleanNoBuku) {
+          setFormMode("create");
+          setEditingNoBuku(null);
+          applyDraftFromStorage(opnameStage);
+        }
+        setDeleteBookTarget(null);
+        setSaveFeedbackModal({
+          type: "success",
+          title: `Riwayat Proses ${opnameStage} Dihapus`,
+          message: `Data opname Proses ${opnameStage} No. Buku "${cleanNoBuku}" berhasil dihapus.`,
+        });
+      } else {
+        setDeleteBookTarget(null);
+        setSaveFeedbackModal({
+          type: "error",
+          title: "Gagal Menghapus",
+          message:
+            json?.message ||
+            `Gagal menghapus No. Buku "${cleanNoBuku}" di Proses ${opnameStage} (HTTP ${res.status}).`,
+        });
+      }
+    } catch (err) {
+      console.error("Error hapus opname:", err);
+      setDeleteBookTarget(null);
+      setSaveFeedbackModal({
+        type: "error",
+        title: "Gagal Menghapus",
+        message: "Terjadi kesalahan koneksi ke server saat menghapus data.",
+      });
+    } finally {
+      setDeletingBook(false);
+    }
   };
 
   // Otomatis masuk ke Mode Edit Proses 2 jika dibuka dari Cek Analisa (?edit_no_buku=...&apply_acc=1)
@@ -822,7 +955,7 @@ export default function HalamanOpname() {
     handledQueryEditRef.current = key;
 
     saveCurrentCreateDraft(opnameStage);
-    void loadBookForEditByNoBuku(rawEditNoBuku, undefined, applyAcc);
+    void loadBookForEditByNoBuku(rawEditNoBuku, undefined, applyAcc, 2);
   }, [isMounted, authChecked, router.isReady, router.query]);
 
   const handleStageChange = (nextStage: OpnameStage) => {
@@ -833,6 +966,7 @@ export default function HalamanOpname() {
     setFormMode("create");
     setEditingNoBuku(null);
     setShowEditPickerModal(false);
+    setDeleteBookTarget(null);
     setNoBukuExists(false);
     setStage1ExistsForP2(null);
     setQuickKeyword("");
@@ -1409,7 +1543,7 @@ export default function HalamanOpname() {
       return;
     }
 
-    const cleanNoBuku = noBuku.trim().toUpperCase();
+    const cleanNoBuku = stripDisallowedSlash(noBuku).trim().toUpperCase();
     if (!cleanNoBuku) {
       setSaveFeedbackModal({
         type: "warning",
@@ -1432,9 +1566,7 @@ export default function HalamanOpname() {
       setSaveFeedbackModal({
         type: "error",
         title: "Nomor Buku Duplikat",
-        message: `Nomor Buku "${cleanNoBuku}" sudah ada di Proses ${opnameStage}!${
-          opnameStage === 2 ? " Gunakan menu Edit jika ingin mengubahnya." : ""
-        }`,
+        message: `Nomor Buku "${cleanNoBuku}" sudah ada di Proses ${opnameStage}! Gunakan menu Riwayat / Edit jika ingin mengubahnya.`,
       });
       return;
     }
@@ -1466,11 +1598,10 @@ export default function HalamanOpname() {
       return;
     }
 
-    const isEdit =
-      opnameStage === 2 && formMode === "edit" && editingNoBuku !== null;
+    const isEdit = formMode === "edit" && editingNoBuku !== null;
     const cleanNoBuku = isEdit
       ? editingNoBuku
-      : noBuku.trim().toUpperCase();
+      : stripDisallowedSlash(noBuku).trim().toUpperCase();
 
     if (!cleanNoBuku || items.length === 0) {
       setShowSaveConfirmModal(false);
@@ -1498,9 +1629,9 @@ export default function HalamanOpname() {
         no_buku: cleanNoBuku,
         tanggal: tanggal,
         tgl_opname: tanggal,
-        penulis: penulis.trim().toUpperCase(),
-        penghitung: penghitung.trim().toUpperCase(),
-        pengawas: pengawas.trim().toUpperCase(),
+        penulis: stripDisallowedSlash(penulis).trim().toUpperCase(),
+        penghitung: stripDisallowedSlash(penghitung).trim().toUpperCase(),
+        pengawas: stripDisallowedSlash(pengawas).trim().toUpperCase(),
         ket: catatan,
         items: items.map((item, idx) => ({
           no_urut: idx + 1,
@@ -1516,10 +1647,10 @@ export default function HalamanOpname() {
 
       const endpoint = getStageEndpoint(opnameStage);
       const hasSlash = cleanNoBuku.includes("/");
-      const editQueryUrl = `${apiUrl}/master-opname?no_buku=${encodeURIComponent(
+      const editQueryUrl = `${apiUrl}/${endpoint}?no_buku=${encodeURIComponent(
         cleanNoBuku
       )}`;
-      const editPathUrl = `${apiUrl}/master-opname/${encodeURIComponent(
+      const editPathUrl = `${apiUrl}/${endpoint}/${encodeURIComponent(
         cleanNoBuku
       )}`;
       const url = isEdit
@@ -1562,7 +1693,7 @@ export default function HalamanOpname() {
         if (isEdit) {
           setFormMode("create");
           setEditingNoBuku(null);
-          applyDraftFromStorage(2);
+          applyDraftFromStorage(opnameStage);
         } else {
           localStorage.removeItem(getDraftStorageKey(opnameStage));
           setItems([]);
@@ -1581,10 +1712,10 @@ export default function HalamanOpname() {
         setSaveFeedbackModal({
           type: "success",
           title: isEdit
-            ? "Opname Proses 2 Diperbarui"
+            ? `Opname Proses ${opnameStage} Diperbarui`
             : `Stok Opname Proses ${opnameStage} Tersimpan`,
           message: isEdit
-            ? `Perubahan opname Proses 2 No. Buku "${cleanNoBuku}" (${savedItemCount} item, ${formatAngka(
+            ? `Perubahan opname Proses ${opnameStage} No. Buku "${cleanNoBuku}" (${savedItemCount} item, ${formatAngka(
                 savedTotalQty
               )} qty) berhasil disimpan.`
             : `Data opname Proses ${opnameStage} No. Buku "${cleanNoBuku}" (${savedItemCount} item, ${formatAngka(
@@ -1607,8 +1738,8 @@ export default function HalamanOpname() {
           message:
             result?.message ||
             (isEdit
-              ? "Gagal memperbarui data opname."
-              : "Gagal menyimpan data opname."),
+              ? `Gagal memperbarui data opname Proses ${opnameStage} (HTTP ${res.status}).`
+              : `Gagal menyimpan data opname Proses ${opnameStage} (HTTP ${res.status}).`),
         });
       }
     } catch (err: any) {
@@ -1650,8 +1781,7 @@ export default function HalamanOpname() {
       )}`
     : "/opname/rekonsiliasi";
 
-  const isEditMode =
-    opnameStage === 2 && formMode === "edit" && editingNoBuku !== null;
+  const isEditMode = formMode === "edit" && editingNoBuku !== null;
 
   const normalizedNoBuku = noBuku.trim().toUpperCase();
   const isNoBukuInP1Options = p1BookOptions.some(
@@ -1665,7 +1795,7 @@ export default function HalamanOpname() {
         stickyBg: "bg-amber-50/95",
         headerBorder: "border-amber-200 border-t-4 border-t-amber-500",
         badgeClass: "bg-amber-100 text-amber-800 border-amber-300",
-        badgeText: "PROSES 2 • MODE EDIT",
+        badgeText: `PROSES ${opnameStage} • MODE EDIT`,
         formBorder: "border-amber-200",
         inputFocus: "focus:border-amber-600",
         scanBoxBorder: "border-amber-300",
@@ -1747,7 +1877,7 @@ export default function HalamanOpname() {
       <div
         className={`no-print w-full max-w-none px-2 sm:px-4 py-3 sm:py-6 pb-24 lg:pb-8 text-slate-800 rounded-2xl shadow-sm border overflow-x-hidden transition-colors duration-200 ${stageTheme.pageBg}`}
       >
-        {/* Header Title & Pemilih Proses 1 / Proses 2 + Mode Edit (Khusus Proses 2) */}
+        {/* Header Title & Pemilih Proses 1 / Proses 2 + Riwayat / Edit */}
         <div
           className={`bg-white border rounded-xl p-3 sm:p-4 mb-2.5 sm:mb-4 shadow-xs ${stageTheme.headerBorder}`}
         >
@@ -1784,10 +1914,10 @@ export default function HalamanOpname() {
                 <p
                   className={`text-[11px] sm:text-xs font-semibold tracking-wider mt-0.5 ${stageTheme.accentText}`}
                 >
-                  {opnameStage === 1
+                  {isEditMode
+                    ? `Mengubah Data Tersimpan Proses ${opnameStage} (${editingNoBuku})`
+                    : opnameStage === 1
                     ? "Tahap 1: Pencatatan & Penghitungan Awal Barang"
-                    : isEditMode
-                    ? `Mengubah Data Tersimpan Proses 2 (${editingNoBuku})`
                     : "Tahap 2: Penghitungan Ulang & Verifikasi No Buku Proses 1"}
                 </p>
               </div>
@@ -1831,37 +1961,35 @@ export default function HalamanOpname() {
                 </button>
               </div>
 
-              {/* Menu Edit khusus Proses 2 (Master_OpnameController) */}
-              {opnameStage === 2 && (
-                <div className="inline-flex rounded-lg border border-amber-200 bg-amber-50/70 p-0.5">
-                  <button
-                    type="button"
-                    onClick={handleSwitchToCreateMode}
-                    disabled={loading || loadingEditDetails}
-                    className={`px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
-                      !isEditMode
-                        ? "bg-white text-slate-900 shadow-xs border border-slate-200"
-                        : "text-amber-800 hover:text-amber-950"
-                    }`}
-                  >
-                    <FiPlus className="w-3.5 h-3.5" />
-                    Input Baru
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleOpenEditMode}
-                    disabled={loading || loadingEditDetails}
-                    className={`px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
-                      isEditMode
-                        ? "bg-amber-600 text-white shadow-xs"
-                        : "text-amber-800 hover:bg-amber-100"
-                    }`}
-                  >
-                    <FiEdit2 className="w-3.5 h-3.5" />
-                    {isEditMode ? "Pilih Buku Lain" : "Edit Opname"}
-                  </button>
-                </div>
-              )}
+              {/* Menu Input Baru & Riwayat / Edit (untuk Proses 1 dan Proses 2) */}
+              <div className="inline-flex rounded-lg border border-amber-200 bg-amber-50/70 p-0.5">
+                <button
+                  type="button"
+                  onClick={handleSwitchToCreateMode}
+                  disabled={loading || loadingEditDetails}
+                  className={`px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
+                    !isEditMode
+                      ? "bg-white text-slate-900 shadow-xs border border-slate-200"
+                      : "text-amber-800 hover:text-amber-950"
+                  }`}
+                >
+                  <FiPlus className="w-3.5 h-3.5" />
+                  Input Baru
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenEditMode}
+                  disabled={loading || loadingEditDetails}
+                  className={`px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
+                    isEditMode
+                      ? "bg-amber-600 text-white shadow-xs"
+                      : "text-amber-800 hover:bg-amber-100"
+                  }`}
+                >
+                  <FiFolder className="w-3.5 h-3.5" />
+                  {isEditMode ? "Pilih Buku Lain" : `Riwayat P${opnameStage}`}
+                </button>
+              </div>
 
               <Link
                 href="/opname/so-bs"
@@ -1907,8 +2035,8 @@ export default function HalamanOpname() {
               <FiInfo className="w-4 h-4 text-amber-700 shrink-0" />
               <span>
                 Sedang mengedit data tersimpan{" "}
-                <strong className="font-mono">{editingNoBuku}</strong> (Proses
-                2). Draft Input Baru Anda tetap aman tersimpan.
+                <strong className="font-mono">{editingNoBuku}</strong> (Proses{" "}
+                {opnameStage}). Draft Input Baru Anda tetap aman tersimpan.
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -1927,6 +2055,30 @@ export default function HalamanOpname() {
                 Kembali ke Input Baru
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Peringatan jika mencoba mengetik garis miring '/' */}
+        {slashWarning && (
+          <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-xl px-3 py-2 mb-2.5 flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <FiAlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                Karakter garis miring (<strong>/</strong>) tidak diperbolehkan.
+                Gunakan tanda hubung (<strong>-</strong>) untuk No Buku (contoh:{" "}
+                <code className="font-mono bg-amber-100 px-1 rounded">
+                  BK 07-12-2026
+                </code>
+                ) atau koma (<strong>,</strong>) untuk nama petugas.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSlashWarning(false)}
+              className="text-amber-700 hover:text-amber-950 p-0.5 shrink-0"
+            >
+              <FiX className="w-4 h-4" />
+            </button>
           </div>
         )}
 
@@ -2013,15 +2165,18 @@ export default function HalamanOpname() {
                         autoCapitalize="characters"
                         value={noBuku}
                         readOnly={isEditMode}
+                        onKeyDown={handleBlockSlashKeyDown}
                         onChange={(e) => {
-                          if (!isEditMode) setNoBuku(e.target.value);
+                          if (!isEditMode) {
+                            handleSafeHeaderChange(e.target.value, setNoBuku);
+                          }
                         }}
                         onBlur={() => {
                           if (!isEditMode)
                             checkDuplicateNoBuku(noBuku, opnameStage);
                         }}
                         disabled={loading}
-                        placeholder="BK 01..."
+                        placeholder="BK 01-12-2026..."
                         className={`flex-1 min-w-0 w-full uppercase border rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none font-semibold ${
                           isEditMode
                             ? "bg-amber-50/70 border-amber-300 text-amber-950 cursor-not-allowed"
@@ -2084,7 +2239,10 @@ export default function HalamanOpname() {
                   autoComplete="off"
                   autoCapitalize="characters"
                   value={penulis}
-                  onChange={(e) => setPenulis(e.target.value)}
+                  onKeyDown={handleBlockSlashKeyDown}
+                  onChange={(e) =>
+                    handleSafeHeaderChange(e.target.value, setPenulis)
+                  }
                   placeholder="NAMA PENULIS..."
                   className={`flex-1 min-w-0 w-full uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:bg-white text-slate-900 font-medium ${stageTheme.inputFocus}`}
                 />
@@ -2101,7 +2259,10 @@ export default function HalamanOpname() {
                   autoComplete="off"
                   autoCapitalize="characters"
                   value={penghitung}
-                  onChange={(e) => setPenghitung(e.target.value)}
+                  onKeyDown={handleBlockSlashKeyDown}
+                  onChange={(e) =>
+                    handleSafeHeaderChange(e.target.value, setPenghitung)
+                  }
                   placeholder="NAMA PENGHITUNG..."
                   className={`flex-1 min-w-0 w-full uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:bg-white text-slate-900 font-medium ${stageTheme.inputFocus}`}
                 />
@@ -2115,7 +2276,10 @@ export default function HalamanOpname() {
                   autoComplete="off"
                   autoCapitalize="characters"
                   value={pengawas}
-                  onChange={(e) => setPengawas(e.target.value)}
+                  onKeyDown={handleBlockSlashKeyDown}
+                  onChange={(e) =>
+                    handleSafeHeaderChange(e.target.value, setPengawas)
+                  }
                   placeholder="NAMA PENGAWAS..."
                   className={`flex-1 min-w-0 w-full uppercase bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs sm:text-sm focus:outline-none focus:bg-white text-slate-900 font-medium ${stageTheme.inputFocus}`}
                 />
@@ -2536,7 +2700,7 @@ export default function HalamanOpname() {
                 ? "Memperbarui..."
                 : "Menyimpan..."
               : isEditMode
-              ? "Simpan Perubahan (Proses 2)"
+              ? `Simpan Perubahan (Proses ${opnameStage})`
               : `Simpan Opname (Proses ${opnameStage})`}
           </button>
 
@@ -2722,19 +2886,25 @@ export default function HalamanOpname() {
           </div>
         )}
 
-        {/* MODAL PILIH BUKU OPNAME UNTUK EDIT (KHUSUS PROSES 2) */}
-        {showEditPickerModal && opnameStage === 2 && (
+        {/* MODAL RIWAYAT BUKU OPNAME (PROSES 1: EDIT & HAPUS | PROSES 2: EDIT SAJA) */}
+        {showEditPickerModal && (
           <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[65] p-3 sm:p-4">
             <div className="bg-white border border-slate-200 w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[85vh] animate-in fade-in zoom-in-95 duration-150">
-              <div className="p-3.5 sm:p-4 bg-amber-600 text-white flex items-center justify-between">
+              <div
+                className={`p-3.5 sm:p-4 text-white flex items-center justify-between ${
+                  opnameStage === 1 ? "bg-teal-700" : "bg-amber-600"
+                }`}
+              >
                 <div className="flex items-center gap-2">
                   <FiFolder className="w-5 h-5" />
                   <div>
                     <h3 className="font-bold text-sm sm:text-base leading-tight">
-                      Pilih Opname untuk Diedit (Proses 2)
+                      Riwayat Opname (Proses {opnameStage})
                     </h3>
-                    <p className="text-[11px] text-amber-100">
-                      Menampilkan data Master Opname berstatus BELUM GABUNG
+                    <p className="text-[11px] text-white/85">
+                      {opnameStage === 1
+                        ? "Edit atau hapus data opname berstatus BELUM GABUNG"
+                        : "Pilih dan edit data opname berstatus BELUM GABUNG"}
                     </p>
                   </div>
                 </div>
@@ -2752,7 +2922,7 @@ export default function HalamanOpname() {
                   onSubmit={(e) => {
                     e.preventDefault();
                     editSearchInputRef.current?.blur();
-                    loadEditableBooks(editBookSearch);
+                    loadEditableBooks(editBookSearch, opnameStage);
                   }}
                   className="flex items-center gap-2"
                 >
@@ -2779,7 +2949,7 @@ export default function HalamanOpname() {
                     type="button"
                     onClick={() => {
                       setEditBookSearch("");
-                      loadEditableBooks("");
+                      loadEditableBooks("", opnameStage);
                     }}
                     disabled={loadingEditBooks}
                     title="Refresh"
@@ -2799,11 +2969,12 @@ export default function HalamanOpname() {
                   <div className="py-10 text-center text-xs sm:text-sm text-slate-500">
                     {loadingEditDetails
                       ? "Memuat detail item opname..."
-                      : "Memuat daftar buku opname..."}
+                      : "Memuat riwayat buku opname..."}
                   </div>
                 ) : editBookList.length === 0 ? (
                   <div className="py-10 text-center text-xs sm:text-sm text-slate-500">
-                    Tidak ada data opname BELUM GABUNG pada Proses 2.
+                    Tidak ada data opname BELUM GABUNG pada Proses{" "}
+                    {opnameStage}.
                   </div>
                 ) : (
                   editBookList
@@ -2818,13 +2989,15 @@ export default function HalamanOpname() {
                       );
                     })
                     .map((book) => (
-                      <button
+                      <div
                         key={book.no_buku}
-                        type="button"
-                        onClick={() => handleSelectBookForEdit(book)}
-                        className="w-full text-left bg-white hover:bg-amber-50 border border-slate-200 hover:border-amber-400 rounded-xl p-3 transition shadow-2xs flex items-center justify-between gap-3"
+                        className="w-full bg-white hover:bg-amber-50/50 border border-slate-200 hover:border-amber-300 rounded-xl p-3 transition shadow-2xs flex items-center justify-between gap-2.5"
                       >
-                        <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectBookForEdit(book)}
+                          className="min-w-0 flex-1 text-left"
+                        >
                           <div className="flex items-center gap-2 mb-0.5">
                             <span className="font-mono font-extrabold text-sm text-amber-800">
                               {book.no_buku}
@@ -2837,16 +3010,34 @@ export default function HalamanOpname() {
                             Penulis: <strong>{book.penulis || "-"}</strong> •
                             Hitung: <strong>{book.penghitung || "-"}</strong>
                           </div>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <div className="text-[10px] text-slate-400">
-                            Total
-                          </div>
-                          <div className="font-mono font-bold text-xs sm:text-sm text-teal-700">
+                          <div className="font-mono font-bold text-xs text-teal-700 mt-0.5">
                             Rp {formatAngka(book.total)}
                           </div>
+                        </button>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectBookForEdit(book)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px] transition"
+                            title="Edit Opname"
+                          >
+                            <FiEdit2 className="w-3.5 h-3.5" />
+                            Edit
+                          </button>
+                          {opnameStage === 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteBookTarget(book)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-600 text-red-700 hover:text-white border border-red-200 font-bold text-[11px] transition"
+                              title="Hapus Opname"
+                            >
+                              <FiTrash2 className="w-3.5 h-3.5" />
+                              Hapus
+                            </button>
+                          )}
                         </div>
-                      </button>
+                      </div>
                     ))
                 )}
               </div>
@@ -2864,6 +3055,52 @@ export default function HalamanOpname() {
           </div>
         )}
 
+        {/* MODAL KONFIRMASI HAPUS RIWAYAT BUKU (KHUSUS PROSES 1) */}
+        {deleteBookTarget && opnameStage === 1 && (
+          <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center z-[72] p-4">
+            <div className="bg-white border border-slate-200 w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl flex flex-col animate-in fade-in zoom-in-95 duration-150">
+              <div className="p-4 bg-red-600 text-white flex items-center gap-2.5">
+                <FiTrash2 className="w-5 h-5 shrink-0" />
+                <h3 className="font-bold text-sm sm:text-base">
+                  Hapus Opname Proses {opnameStage}?
+                </h3>
+              </div>
+              <div className="p-4 text-xs sm:text-sm text-slate-700 space-y-2">
+                <p>
+                  Apakah Anda yakin ingin menghapus data opname Proses{" "}
+                  <strong>{opnameStage}</strong> untuk No. Buku{" "}
+                  <strong className="font-mono text-red-700">
+                    {deleteBookTarget.no_buku}
+                  </strong>
+                  ?
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Tindakan ini akan menghapus data buku beserta daftar barangnya
+                  di server.
+                </p>
+              </div>
+              <div className="p-3.5 bg-slate-50 border-t border-slate-200 flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDeleteBookTarget(null)}
+                  disabled={deletingBook}
+                  className="flex-1 bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 py-2 rounded-xl font-bold text-xs sm:text-sm"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={executeDeleteBook}
+                  disabled={deletingBook}
+                  className="flex-1 bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white py-2 rounded-xl font-bold text-xs sm:text-sm"
+                >
+                  {deletingBook ? "Menghapus..." : "Ya, Hapus"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* MODAL KONFIRMASI SIMPAN / UPDATE OPNAME */}
         {showSaveConfirmModal && (
           <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[70] p-4">
@@ -2875,7 +3112,7 @@ export default function HalamanOpname() {
                   <FiSave className="w-5 h-5 text-emerald-200" />
                   <h3 className="font-bold text-sm sm:text-base">
                     {isEditMode
-                      ? "Konfirmasi Update Opname (Proses 2)"
+                      ? `Konfirmasi Update Opname (Proses ${opnameStage})`
                       : `Konfirmasi Simpan Opname (Proses ${opnameStage})`}
                   </h3>
                 </div>
@@ -2893,7 +3130,8 @@ export default function HalamanOpname() {
                   {isEditMode ? (
                     <>
                       Apakah Anda yakin ingin memperbarui data stok opname{" "}
-                      <span className="font-bold">Proses 2</span> berikut?
+                      <span className="font-bold">Proses {opnameStage}</span>{" "}
+                      berikut?
                     </>
                   ) : (
                     <>
