@@ -51,7 +51,7 @@ export default function PiutangAktifPage() {
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const [itemsPerPage, setItemsPerPage] = useState<number>(40);
+  const [itemsPerPage, setItemsPerPage] = useState<number>(1000);
 
   // State Popup Detail Piutang Anggota
   const [selectedCustomer, setSelectedCustomer] = useState<any | null>(null);
@@ -133,32 +133,77 @@ export default function PiutangAktifPage() {
     }
 
     try {
-      const res = await fetch(`${baseUrl}/lap-piutang`, {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/json",
-        },
-      });
+      const headers = {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      };
 
-      if (res.status === 401) {
+      const [piutangRes, usersRes] = await Promise.allSettled([
+        fetch(`${baseUrl}/lap-piutang`, { method: "GET", headers }),
+        fetch(`${baseUrl}/users`, { method: "GET", headers }),
+      ]);
+
+      if (
+        (piutangRes.status === "fulfilled" && piutangRes.value.status === 401) ||
+        (usersRes.status === "fulfilled" && usersRes.value.status === 401)
+      ) {
         router.replace("/login");
         return;
       }
 
-      const result = await res.json().catch(() => null);
-      if (!res.ok || result?.success === false) {
-        throw new Error(
-          result?.message || "Gagal memproses data piutang aktif"
-        );
+      const extractRows = async (
+        settled: PromiseSettledResult<Response>
+      ): Promise<any[]> => {
+        if (settled.status !== "fulfilled" || !settled.value.ok) return [];
+        const json = await settled.value.json().catch(() => null);
+        if (!json || json?.success === false) return [];
+        if (Array.isArray(json)) return json;
+        if (Array.isArray(json?.data)) return json.data;
+        if (Array.isArray(json?.data?.data)) return json.data.data;
+        return [];
+      };
+
+      const [piutangRows, userRows] = await Promise.all([
+        extractRows(piutangRes),
+        extractRows(usersRes),
+      ]);
+
+      if (piutangRows.length === 0 && userRows.length === 0) {
+        throw new Error("Gagal memproses data piutang aktif");
       }
 
-      const data = result?.data ?? result;
-      if (!Array.isArray(data)) {
-        throw new Error("Format data piutang tidak sesuai");
+      const merged: any[] = [];
+      const seen = new Set<string>();
+
+      // 1. Masukkan semua pelanggan yang punya data di /lap-piutang
+      for (const row of piutangRows) {
+        const kdCus = String(row?.kd_cus ?? row?.KD_CUS ?? "").trim();
+        const nama = String(row?.nama ?? row?.NAMA ?? "").trim();
+        if (!kdCus || !nama || seen.has(kdCus)) continue;
+        seen.add(kdCus);
+        merged.push(row);
       }
 
-      setReports(data);
+      // 2. Gabungkan pelanggan lain dari /users yang saldonya 0 (tidak ada di /lap-piutang)
+      for (const row of userRows) {
+        const kdCus = String(row?.kd_cus ?? row?.KD_CUS ?? "").trim();
+        const nama = String(row?.name ?? row?.nama ?? row?.NAMA ?? "").trim();
+        if (!kdCus || !nama || seen.has(kdCus)) continue;
+        seen.add(kdCus);
+        merged.push({
+          kd_cus: kdCus,
+          nama,
+          saldo_piutang: 0,
+          tgl_akhir: "",
+          status_2: "Lunas",
+          alamat: String(row?.alamat ?? row?.email ?? row?.username ?? "").trim(),
+        });
+      }
+
+      merged.sort((a, b) =>
+        String(a.nama || "").localeCompare(String(b.nama || ""), "id")
+      );
+      setReports(merged);
     } catch (err) {
       console.error("Error memproses piutang aktif:", err);
       setError(
@@ -589,6 +634,7 @@ export default function PiutangAktifPage() {
                     <option value={40}>40</option>
                     <option value={50}>50</option>
                     <option value={100}>100</option>
+                    <option value={1000}>Semua</option>
                   </select>
                   <span>
                     dari <strong>{filteredReports.length}</strong> data

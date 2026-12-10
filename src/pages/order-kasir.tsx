@@ -172,7 +172,7 @@ export default function OrderKasirPage() {
     userRole === "kasir" || userRole === "admin" || userRole === "pengurus";
   const mustSelectCustomer = userRole === "kasir";
 
-  const fetchCustomerList = async (tokenOverride?: string) => {
+const fetchCustomerList = async (tokenOverride?: string) => {
     const token =
       tokenOverride ||
       localStorage.getItem("token") ||
@@ -182,29 +182,50 @@ export default function OrderKasirPage() {
     setLoadingCustomers(true);
     setCustomerError(null);
     try {
-      const res = await fetch(`${apiUrl}/lap-piutang`, {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/json",
-        },
-      });
-      if (res.status === 401) {
+      const headers = {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/json",
+      };
+
+      const [usersRes, piutangRes] = await Promise.allSettled([
+        fetch(`${apiUrl}/users`, { method: "GET", headers }),
+        fetch(`${apiUrl}/lap-piutang`, { method: "GET", headers }),
+      ]);
+
+      if (
+        (usersRes.status === "fulfilled" && usersRes.value.status === 401) ||
+        (piutangRes.status === "fulfilled" && piutangRes.value.status === 401)
+      ) {
         router.replace("/login");
         return;
       }
-      const json = await res.json().catch(() => null);
-      if (!res.ok || json?.success === false) {
-        throw new Error(json?.message || "Gagal memuat daftar pelanggan.");
+
+      const extractRows = async (
+        settled: PromiseSettledResult<Response>
+      ): Promise<any[]> => {
+        if (settled.status !== "fulfilled" || !settled.value.ok) return [];
+        const json = await settled.value.json().catch(() => null);
+        if (!json || json?.success === false) return [];
+        if (Array.isArray(json)) return json;
+        if (Array.isArray(json?.data)) return json.data;
+        if (Array.isArray(json?.data?.data)) return json.data.data;
+        return [];
+      };
+
+      const [userRows, piutangRows] = await Promise.all([
+        extractRows(usersRes),
+        extractRows(piutangRes),
+      ]);
+
+      if (userRows.length === 0 && piutangRows.length === 0) {
+        throw new Error("Gagal memuat daftar pelanggan.");
       }
-      const raw = Array.isArray(json?.data)
-        ? json.data
-        : Array.isArray(json)
-        ? json
-        : [];
+
       const mapped: SelectedCustomer[] = [];
       const seen = new Set<string>();
-      for (const row of raw) {
+
+      // 1. Masukkan data dari /lap-piutang (punya kd_cus, nama, alamat)
+      for (const row of piutangRows) {
         const kdCus = String(row?.kd_cus ?? row?.KD_CUS ?? "").trim();
         const nama = String(row?.nama ?? row?.NAMA ?? "").trim();
         if (!kdCus || !nama || seen.has(kdCus)) continue;
@@ -215,6 +236,21 @@ export default function OrderKasirPage() {
           alamat: String(row?.alamat ?? row?.ALAMAT ?? "").trim(),
         });
       }
+
+      // 2. Gabungkan semua pelanggan dari /users yang punya kd_cus
+      for (const row of userRows) {
+        const kdCus = String(row?.kd_cus ?? row?.KD_CUS ?? "").trim();
+        const nama = String(row?.name ?? row?.nama ?? row?.NAMA ?? "").trim();
+        if (!kdCus || !nama || seen.has(kdCus)) continue;
+        seen.add(kdCus);
+        mapped.push({
+          kd_cus: kdCus,
+          nama,
+          alamat: String(row?.alamat ?? row?.email ?? row?.username ?? "").trim(),
+        });
+      }
+
+      mapped.sort((a, b) => a.nama.localeCompare(b.nama, "id"));
       setCustomerList(mapped);
     } catch (err: any) {
       setCustomerError(err?.message || "Gagal mengambil daftar pelanggan.");
@@ -462,17 +498,16 @@ export default function OrderKasirPage() {
     searching,
   ]);
 
+  // Tampilkan semua pelanggan tanpa dibatasi 50 baris
   const filteredCustomers = useMemo(() => {
     const q = customerSearch.trim().toLowerCase();
-    if (!q) return customerList.slice(0, 50);
-    return customerList
-      .filter(
-        (c) =>
-          c.nama.toLowerCase().includes(q) ||
-          c.kd_cus.toLowerCase().includes(q) ||
-          (c.alamat || "").toLowerCase().includes(q)
-      )
-      .slice(0, 50);
+    if (!q) return customerList;
+    return customerList.filter(
+      (c) =>
+        c.nama.toLowerCase().includes(q) ||
+        c.kd_cus.toLowerCase().includes(q) ||
+        (c.alamat || "").toLowerCase().includes(q)
+    );
   }, [customerList, customerSearch]);
 
   const showToast = (msg: string) => {
