@@ -368,20 +368,28 @@ export default function CekFakturPage() {
     const detailRowsHtml =
       detailItems.length > 0
         ? detailItems
-            .map(
-              (d, idx) => `
-          <tr>
+            .map((d, idx) => {
+              const ketStatus = String(d.ket_naik || "").trim().toUpperCase();
+              const isNaik = ketStatus.includes("NAIK");
+              const isTurun = ketStatus.includes("TURUN");
+              const rowBg = isNaik
+                ? "background:#fee2e2;color:#991b1b;"
+                : isTurun
+                ? "background:#dcfce7;color:#166534;"
+                : "";
+              return `
+          <tr style="${rowBg}">
             <td style="text-align:center;">${d.no_urut || idx + 1}</td>
             <td style="font-weight:600;">${d.nama_br || d.kd_br || "-"}</td>
             <td style="text-align:right;font-weight:600;">${d.qty}</td>
             <td style="text-align:center;">${d.satuan || "-"}</td>
-            <td style="text-align:center;">${d.ket_naik || "-"}</td>
-            <td style="text-align:right;">${formatAngka(d.harga)}</td>
+            <td style="text-align:center;font-weight:700;">${d.ket_naik || "-"}</td>
+            <td style="text-align:right;font-weight:700;">${formatAngka(d.harga)}</td>
             <td style="text-align:right;font-weight:700;">${formatAngka(
               d.subtotal
             )}</td>
-          </tr>`
-            )
+          </tr>`;
+            })
             .join("")
         : `<tr><td colspan="7" style="text-align:center;color:#64748b;padding:12px;">Tidak ada rincian barang untuk faktur ini.</td></tr>`;
 
@@ -399,6 +407,7 @@ export default function CekFakturPage() {
           <meta charset="utf-8" />
           <title>Faktur Penjualan #${selectedFaktur.no_jual}</title>
           <style>
+            * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
             body { font-family: Arial, Helvetica, sans-serif; color: #111827; padding: 24px; font-size: 12px; }
             .bismillah { text-align: center; font-size: 18px; font-weight: 700; margin-bottom: 6px; direction: rtl; }
             .top-brand { font-size: 11px; color: #475569; font-weight: 700; margin-bottom: 4px; text-align: center; }
@@ -763,290 +772,329 @@ export default function CekFakturPage() {
         )}
       </div>
 
-      {/* Modal Detail Faktur Penjualan */}
+      {/* Modal Detail Faktur Penjualan (Full Screen) */}
       {selectedFaktur && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-2 sm:p-4">
-          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
-            {/* Header Modal dengan Basmalah Arab di paling atas */}
-            <div className="bg-emerald-700 text-white px-4 py-3">
-              <div
-                dir="rtl"
-                className="text-center text-sm sm:text-base font-bold text-emerald-50 pb-1.5 mb-1.5 border-b border-emerald-600/70"
-              >
-                بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ
-              </div>
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider text-emerald-200 font-semibold">
-                    {branchSubtitle}
-                  </div>
-                  <h2 className="text-base sm:text-lg font-bold leading-tight">
-                    Faktur Penjualan #{selectedFaktur.no_jual}
-                  </h2>
+        <div className="fixed inset-0 z-50 bg-white flex flex-col overflow-hidden">
+          {/* Header Modal dengan Basmalah Arab di paling atas */}
+          <div className="bg-emerald-700 text-white px-4 py-3 shrink-0">
+            <div
+              dir="rtl"
+              className="text-center text-sm sm:text-base font-bold text-emerald-50 pb-1.5 mb-1.5 border-b border-emerald-600/70"
+            >
+              بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ
+            </div>
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-emerald-200 font-semibold">
+                  {branchSubtitle}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedFaktur(null)}
-                  className="p-1.5 rounded-lg hover:bg-white/15 text-white"
-                >
-                  <FiX className="w-5 h-5" />
-                </button>
+                <h2 className="text-base sm:text-lg font-bold leading-tight">
+                  Faktur Penjualan #{selectedFaktur.no_jual}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedFaktur(null)}
+                className="p-1.5 rounded-lg hover:bg-white/15 text-white"
+              >
+                <FiX className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Body Modal */}
+          <div className="flex-1 p-3 sm:p-5 overflow-y-auto space-y-3 text-xs sm:text-sm">
+            {/* Info Header Faktur 2 Kolom + Nama Anggota, Kasir & Memo */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2 text-[11px] sm:text-xs">
+              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200">
+                <span className="text-slate-500">Pelanggan / Anggota</span>
+                <span className="font-bold text-slate-900 uppercase text-right">
+                  {displayMemberName}{" "}
+                  <span className="font-normal text-slate-500">
+                    ({selectedFaktur.kd_cus || userKdCus || "-"})
+                  </span>
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Tanggal</span>
+                  <span className="font-semibold text-slate-800">
+                    {formatDateID(selectedFaktur.tgl_jual)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Kasir</span>
+                  <span className="font-semibold text-slate-800 text-right">
+                    {displayKasir}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Jam</span>
+                  <span className="font-medium text-slate-800">
+                    {selectedFaktur.waktu || "-"}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500">Jenis Tran</span>
+                  <span className="font-semibold text-emerald-700">
+                    {selectedFaktur.jenis_jual || "-"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex justify-between gap-2 pt-1.5 border-t border-slate-200">
+                <span className="text-slate-500 shrink-0">Memo</span>
+                <span className="font-medium text-slate-800 text-right">
+                  {displayMemo}
+                </span>
               </div>
             </div>
 
-            {/* Body Modal */}
-            <div className="p-3 sm:p-4 overflow-y-auto space-y-3 text-xs sm:text-sm">
-              {/* Info Header Faktur 2 Kolom + Nama Anggota, Kasir & Memo */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2 text-[11px] sm:text-xs">
-                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200">
-                  <span className="text-slate-500">Pelanggan / Anggota</span>
-                  <span className="font-bold text-slate-900 uppercase text-right">
-                    {displayMemberName}{" "}
-                    <span className="font-normal text-slate-500">
-                      ({selectedFaktur.kd_cus || userKdCus || "-"})
-                    </span>
-                  </span>
+            {/* Tabel Rincian Barang */}
+            <div className="rounded-xl border border-slate-200 overflow-hidden">
+              {loadingDetail ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  Memuat rincian barang...
                 </div>
-
-                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Tanggal</span>
-                    <span className="font-semibold text-slate-800">
-                      {formatDateID(selectedFaktur.tgl_jual)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Kasir</span>
-                    <span className="font-semibold text-slate-800 text-right">
-                      {displayKasir}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Jam</span>
-                    <span className="font-medium text-slate-800">
-                      {selectedFaktur.waktu || "-"}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Jenis Tran</span>
-                    <span className="font-semibold text-emerald-700">
-                      {selectedFaktur.jenis_jual || "-"}
-                    </span>
-                  </div>
+              ) : detailError ? (
+                <div className="p-4 text-center space-y-2">
+                  <p className="text-xs text-red-600">{detailError}</p>
+                  <button
+                    type="button"
+                    onClick={() => fetchDetailBarang(selectedFaktur.no_jual)}
+                    className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700"
+                  >
+                    Coba Lagi
+                  </button>
                 </div>
-
-                <div className="flex justify-between gap-2 pt-1.5 border-t border-slate-200">
-                  <span className="text-slate-500 shrink-0">Memo</span>
-                  <span className="font-medium text-slate-800 text-right">
-                    {displayMemo}
-                  </span>
+              ) : detailItems.length === 0 ? (
+                <div className="p-5 text-center text-xs text-slate-500">
+                  Tidak ada rincian barang untuk faktur ini.
                 </div>
-              </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-[11px] sm:text-xs">
+                    <thead>
+                      <tr className="bg-emerald-50 text-emerald-900 border-b border-emerald-200">
+                        <th className="py-2 px-2 text-center w-8 font-bold">
+                          No
+                        </th>
+                        <th className="py-2 px-2 font-bold">Nama Barang</th>
+                        <th className="py-2 px-1.5 text-center w-16 font-bold">
+                          Qty
+                        </th>
+                        <th className="py-2 px-2 text-right w-20 font-bold">
+                          Harga
+                        </th>
+                        <th className="py-2 px-2 text-right w-24 font-bold">
+                          Jumlah
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {detailItems.map((row, idx) => {
+                        const isMinus = row.qty < 0 || row.subtotal < 0;
+                        const ketStatus = String(row.ket_naik || "")
+                          .trim()
+                          .toUpperCase();
+                        const isNaik = ketStatus.includes("NAIK");
+                        const isTurun = ketStatus.includes("TURUN");
 
-              {/* Tabel Rincian Barang */}
-              <div className="rounded-xl border border-slate-200 overflow-hidden">
-                {loadingDetail ? (
-                  <div className="p-6 text-center text-xs text-slate-500">
-                    Memuat rincian barang...
-                  </div>
-                ) : detailError ? (
-                  <div className="p-4 text-center space-y-2">
-                    <p className="text-xs text-red-600">{detailError}</p>
-                    <button
-                      type="button"
-                      onClick={() => fetchDetailBarang(selectedFaktur.no_jual)}
-                      className="px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700"
-                    >
-                      Coba Lagi
-                    </button>
-                  </div>
-                ) : detailItems.length === 0 ? (
-                  <div className="p-5 text-center text-xs text-slate-500">
-                    Tidak ada rincian barang untuk faktur ini.
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-[11px] sm:text-xs">
-                      <thead>
-                        <tr className="bg-emerald-50 text-emerald-900 border-b border-emerald-200">
-                          <th className="py-2 px-2 text-center w-8 font-bold">
-                            No
-                          </th>
-                          <th className="py-2 px-2 font-bold">Nama Barang</th>
-                          <th className="py-2 px-1.5 text-center w-16 font-bold">
-                            Qty
-                          </th>
-                          <th className="py-2 px-2 text-right w-20 font-bold">
-                            Harga
-                          </th>
-                          <th className="py-2 px-2 text-right w-24 font-bold">
-                            Jumlah
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {detailItems.map((row, idx) => {
-                          const isMinus = row.qty < 0 || row.subtotal < 0;
-                          return (
-                            <tr
-                              key={`${row.no_jual}-${row.no_urut}-${idx}`}
-                              className="hover:bg-slate-50/80"
-                            >
-                              <td className="py-2 px-2 text-center text-slate-500 align-top">
-                                {row.no_urut || idx + 1}
-                              </td>
-                              <td className="py-2 px-2 align-top">
-                                <div className="font-semibold text-slate-800 leading-snug">
-                                  {row.nama_br || row.kd_br || "-"}
+                        const rowBgClass = isNaik
+                          ? "bg-red-100/90 hover:bg-red-200/75 border-l-4 border-l-red-600"
+                          : isTurun
+                          ? "bg-emerald-100/90 hover:bg-emerald-200/75 border-l-4 border-l-emerald-600"
+                          : "hover:bg-slate-50/80";
+
+                        const ketBadgeClass = isNaik
+                          ? "bg-red-600 text-white"
+                          : isTurun
+                          ? "bg-emerald-600 text-white"
+                          : "bg-slate-100 text-slate-700";
+
+                        return (
+                          <tr
+                            key={`${row.no_jual}-${row.no_urut}-${idx}`}
+                            className={rowBgClass}
+                          >
+                            <td className="py-2 px-2 text-center text-slate-600 align-top font-semibold">
+                              {row.no_urut || idx + 1}
+                            </td>
+                            <td className="py-2 px-2 align-top">
+                              <div
+                                className={`font-semibold leading-snug ${
+                                  isNaik
+                                    ? "text-red-950"
+                                    : isTurun
+                                    ? "text-emerald-950"
+                                    : "text-slate-800"
+                                }`}
+                              >
+                                {row.nama_br || row.kd_br || "-"}
+                              </div>
+                              {(row.ket_naik || row.diskon > 0) && (
+                                <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px] text-slate-500">
+                                  {row.ket_naik && (
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded font-bold ${ketBadgeClass}`}
+                                    >
+                                      KET: {row.ket_naik}
+                                    </span>
+                                  )}
+                                  {row.diskon > 0 && (
+                                    <span className="text-amber-700 font-semibold">
+                                      Diskon: {formatAngka(row.diskon)}
+                                    </span>
+                                  )}
                                 </div>
-                                {(row.ket_naik || row.diskon > 0) && (
-                                  <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[10px] text-slate-500">
-                                    {row.ket_naik && (
-                                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
-                                        KET: {row.ket_naik}
-                                      </span>
-                                    )}
-                                    {row.diskon > 0 && (
-                                      <span className="text-amber-700">
-                                        Diskon: {formatAngka(row.diskon)}
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-                              </td>
-                              <td
-                                className={`py-2 px-1.5 text-center align-top font-semibold whitespace-nowrap ${
-                                  isMinus ? "text-red-600" : "text-slate-800"
-                                }`}
-                              >
-                                {row.qty}{" "}
-                                <span className="text-[10px] font-normal text-slate-500">
-                                  {row.satuan || ""}
-                                </span>
-                              </td>
-                              <td className="py-2 px-2 text-right align-top text-slate-700 whitespace-nowrap">
-                                {formatAngka(row.harga)}
-                              </td>
-                              <td
-                                className={`py-2 px-2 text-right align-top font-bold whitespace-nowrap ${
-                                  isMinus ? "text-red-600" : "text-slate-900"
-                                }`}
-                              >
-                                {formatAngka(row.subtotal)}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                              )}
+                            </td>
+                            <td
+                              className={`py-2 px-1.5 text-center align-top font-semibold whitespace-nowrap ${
+                                isMinus ? "text-red-700" : "text-slate-800"
+                              }`}
+                            >
+                              {row.qty}{" "}
+                              <span className="text-[10px] font-normal text-slate-600">
+                                {row.satuan || ""}
+                              </span>
+                            </td>
+                            <td
+                              className={`py-2 px-2 text-right align-top whitespace-nowrap ${
+                                isNaik
+                                  ? "text-red-700 font-bold"
+                                  : isTurun
+                                  ? "text-emerald-700 font-bold"
+                                  : "text-slate-700"
+                              }`}
+                            >
+                              {formatAngka(row.harga)}
+                            </td>
+                            <td
+                              className={`py-2 px-2 text-right align-top font-bold whitespace-nowrap ${
+                                isMinus
+                                  ? "text-red-700"
+                                  : isNaik
+                                  ? "text-red-900"
+                                  : isTurun
+                                  ? "text-emerald-900"
+                                  : "text-slate-900"
+                              }`}
+                            >
+                              {formatAngka(row.subtotal)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
 
-                    {/* Total Qty per Satuan */}
-                    {Object.keys(qtyBySatuan).length > 0 && (
-                      <div className="bg-slate-50 border-t border-slate-200 px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-semibold text-slate-700">
-                        {Object.entries(qtyBySatuan).map(([sat, total]) => (
-                          <span key={sat}>
-                            Tot Qty {sat}:{" "}
-                            <span className="text-emerald-700">{total}</span>
-                          </span>
-                        ))}
-                        <span className="ml-auto text-slate-500 font-normal">
-                          {detailItems.length} item
+                  {/* Total Qty per Satuan */}
+                  {Object.keys(qtyBySatuan).length > 0 && (
+                    <div className="bg-slate-50 border-t border-slate-200 px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-semibold text-slate-700">
+                      {Object.entries(qtyBySatuan).map(([sat, total]) => (
+                        <span key={sat}>
+                          Tot Qty {sat}:{" "}
+                          <span className="text-emerald-700">{total}</span>
                         </span>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Ringkasan Keuangan */}
-              <div className="rounded-xl border border-slate-200 p-3 space-y-1.5 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Grand Total (Jual)</span>
-                  <span className="font-bold text-slate-800">
-                    {formatRupiah(selectedFaktur.total_jual)}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">S. Hutang L (Piutang)</span>
-                  <span className="text-slate-800">
-                    {formatRupiah(selectedFaktur.saldo_piutang)}
-                  </span>
-                </div>
-                <div className="border-b border-dashed border-slate-300 my-1" />
-                <div className="flex justify-between">
-                  <span className="font-medium text-slate-700">
-                    Bon Sementara
-                  </span>
-                  <span className="font-semibold text-slate-800">
-                    {formatRupiah(selectedFaktur.bon_sementara)}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Potong Kupon</span>
-                  <span className="text-slate-800">
-                    {formatRupiah(selectedFaktur.kupon)}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Potong BS</span>
-                  <span className="text-slate-800">
-                    {formatRupiah(selectedFaktur.bs)}
-                  </span>
-                </div>
-                <div className="border-b border-dashed border-slate-300 my-1" />
-                <div className="flex justify-between font-bold">
-                  <span className="text-slate-800">Total Transaksi</span>
-                  <span className="text-emerald-700">
-                    {formatRupiah(
-                      selectedFaktur.total_transaksi ??
-                        selectedFaktur.total_jual
-                    )}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Pembayaran</span>
-                  <span className="text-slate-800">
-                    {formatRupiah(selectedFaktur.bayar)}
-                  </span>
-                </div>
-                <div className="flex justify-between pt-1.5 border-t border-slate-200 font-bold text-sm">
-                  <span className="text-slate-900">
-                    S. Hutang A (Saldo Akhir)
-                  </span>
-                  <span className="text-blue-600">
-                    {formatRupiah(selectedFaktur.saldo_akhir)}
-                  </span>
-                </div>
-              </div>
-
-              {selectedFaktur.terbilang && (
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-[11px] italic text-slate-600">
-                  <span className="font-semibold not-italic text-slate-700">
-                    Terbilang:
-                  </span>{" "}
-                  {selectedFaktur.terbilang}
+                      ))}
+                      <span className="ml-auto text-slate-500 font-normal">
+                        {detailItems.length} item
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
-            {/* Footer Modal */}
-            <div className="p-3 border-t border-slate-200 bg-slate-50 grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={handlePrintFaktur}
-                className="inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs sm:text-sm"
-              >
-                <FiPrinter className="w-4 h-4" />
-                Cetak / PDF
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedFaktur(null)}
-                className="py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold text-xs sm:text-sm"
-              >
-                Tutup
-              </button>
+            {/* Ringkasan Keuangan */}
+            <div className="rounded-xl border border-slate-200 p-3 space-y-1.5 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-600">Grand Total (Jual)</span>
+                <span className="font-bold text-slate-800">
+                  {formatRupiah(selectedFaktur.total_jual)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">S. Hutang L (Piutang)</span>
+                <span className="text-slate-800">
+                  {formatRupiah(selectedFaktur.saldo_piutang)}
+                </span>
+              </div>
+              <div className="border-b border-dashed border-slate-300 my-1" />
+              <div className="flex justify-between">
+                <span className="font-medium text-slate-700">
+                  Bon Sementara
+                </span>
+                <span className="font-semibold text-slate-800">
+                  {formatRupiah(selectedFaktur.bon_sementara)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Potong Kupon</span>
+                <span className="text-slate-800">
+                  {formatRupiah(selectedFaktur.kupon)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Potong BS</span>
+                <span className="text-slate-800">
+                  {formatRupiah(selectedFaktur.bs)}
+                </span>
+              </div>
+              <div className="border-b border-dashed border-slate-300 my-1" />
+              <div className="flex justify-between font-bold">
+                <span className="text-slate-800">Total Transaksi</span>
+                <span className="text-emerald-700">
+                  {formatRupiah(
+                    selectedFaktur.total_transaksi ?? selectedFaktur.total_jual
+                  )}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-600">Pembayaran</span>
+                <span className="text-slate-800">
+                  {formatRupiah(selectedFaktur.bayar)}
+                </span>
+              </div>
+              <div className="flex justify-between pt-1.5 border-t border-slate-200 font-bold text-sm">
+                <span className="text-slate-900">
+                  S. Hutang A (Saldo Akhir)
+                </span>
+                <span className="text-blue-600">
+                  {formatRupiah(selectedFaktur.saldo_akhir)}
+                </span>
+              </div>
             </div>
+
+            {selectedFaktur.terbilang && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-[11px] italic text-slate-600">
+                <span className="font-semibold not-italic text-slate-700">
+                  Terbilang:
+                </span>{" "}
+                {selectedFaktur.terbilang}
+              </div>
+            )}
+          </div>
+
+          {/* Footer Modal */}
+          <div className="p-3 border-t border-slate-200 bg-slate-50 grid grid-cols-2 gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handlePrintFaktur}
+              className="inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs sm:text-sm"
+            >
+              <FiPrinter className="w-4 h-4" />
+              Cetak / PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedFaktur(null)}
+              className="py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-semibold text-xs sm:text-sm"
+            >
+              Tutup
+            </button>
           </div>
         </div>
       )}

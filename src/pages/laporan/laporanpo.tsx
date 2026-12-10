@@ -26,12 +26,27 @@ const formatLocalYMD = (date: Date) => {
   return `${year}-${month}-${day}`;
 };
 
+const extractYmd = (raw: unknown): string => {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  return s.split("T")[0].split(" ")[0];
+};
+
 const formatDDMMYYYY = (ymd: string) => {
   if (!ymd) return "Semua Tanggal";
-  const [y, m, d] = ymd.split("-");
+  const cleanYmd = extractYmd(ymd);
+  const [y, m, d] = cleanYmd.split("-");
   if (!y || !m || !d) return ymd;
   return `${d}/${m}/${y}`;
 };
+
+const escapeHtml = (val: unknown): string =>
+  String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 
 export default function LaporanPOPage() {
   const router = useRouter();
@@ -207,7 +222,9 @@ export default function LaporanPOPage() {
     ).replace(/\/$/, "");
 
     try {
-      const endpoint = `${baseUrl}/detail-po-plg?no_tran=${noTran}`;
+      const endpoint = `${baseUrl}/detail-po-plg?no_tran=${encodeURIComponent(
+        String(noTran || "")
+      )}`;
       const res = await fetch(endpoint, {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -240,7 +257,7 @@ export default function LaporanPOPage() {
       }
 
       if (startDate || endDate) {
-        const itemDateStr = item.tgl ? item.tgl.split("T")[0] : "";
+        const itemDateStr = extractYmd(item.tgl);
         if (!itemDateStr) return false;
 
         if (startDate && itemDateStr < startDate) {
@@ -310,7 +327,9 @@ export default function LaporanPOPage() {
 
     if ((!orderItems || orderItems.length === 0) && noTran) {
       try {
-        const endpoint = `${baseUrl}/detail-po-plg?no_tran=${noTran}`;
+        const endpoint = `${baseUrl}/detail-po-plg?no_tran=${encodeURIComponent(
+          String(noTran)
+        )}`;
         const res = await fetch(endpoint, {
           headers: {
             Authorization: `Bearer ${token}`,
@@ -339,8 +358,8 @@ export default function LaporanPOPage() {
       Array.isArray(orderItems) && orderItems.length > 0
         ? orderItems.reduce((acc: number, it: any) => {
             const sub = parseFloat(
-              it.subtotal ||
-                it.total ||
+              it.subtotal ??
+                it.total ??
                 (it.QTY || it.qty || 1) * (it.harga || 0)
             );
             return acc + (isNaN(sub) ? 0 : sub);
@@ -354,11 +373,24 @@ export default function LaporanPOPage() {
       activeCustomerName ||
       "-";
 
+    const tglPoPrint = extractYmd(item.tgl);
+    const jamPoPrint = item.jam || item.JAM || "";
+    const ketKirimPrint = item.ket || item.tgl_kirim || "-";
+    const namaAdminPrint =
+      item.nama_admin ||
+      item.NAMA_ADMIN ||
+      item.nama_adm ||
+      item.NAMA_ADM ||
+      item.pemesan ||
+      item.user ||
+      item.kpb ||
+      "-";
+
     const printContent = `
       <!DOCTYPE html>
       <html>
         <head>
-          <title>PO Note - ${noTran}</title>
+          <title>PO Note - ${escapeHtml(noTran)}</title>
           <style>
             body { font-family: Arial, sans-serif; padding: 20px; color: #333; }
             .header { border-bottom: 2px solid #2563eb; padding-bottom: 10px; margin-bottom: 20px; }
@@ -378,17 +410,17 @@ export default function LaporanPOPage() {
           <div class="header">
             <h2>CATATAN PURCHASE ORDER (PO)</h2>
             <p style="margin: 5px 0 0 0; font-size: 12px; color: #666;">
-              Dicetak pada: ${new Date().toLocaleString("id-ID")}
+              Dicetak pada: ${escapeHtml(new Date().toLocaleString("id-ID"))}
             </p>
           </div>
 
           <div class="info-grid">
-            <div class="info-item"><span>No. Transaksi:</span> ${noTran || "-"}</div>
-            <div class="info-item"><span>Status:</span> ${(item.status || "PROSES ORDER").toUpperCase()}</div>
-            <div class="info-item"><span>Pelanggan:</span> ${namaPelangganPrint} (${item.kd_cus || item.KD_CUS || activeKdCus || "-"})</div>
-            <div class="info-item"><span>Tanggal PO:</span> ${item.tgl ? formatDDMMYYYY(item.tgl.split("T")[0]) : "-"} ${item.jam || item.JAM ? `(${item.jam || item.JAM})` : ""}</div>
-            <div class="info-item"><span>Tgl Kirim / Ket:</span> ${item.ket || item.jam || item.tgl_kirim || "-"}</div>
-            <div class="info-item"><span>Pemesan / Admin:</span> ${item.nama_admin || item.NAMA_ADMIN || item.nama_adm || item.NAMA_ADM || item.pemesan || item.user || item.kpb || "-"}</div>
+            <div class="info-item"><span>No. Transaksi:</span> ${escapeHtml(noTran || "-")}</div>
+            <div class="info-item"><span>Status:</span> ${escapeHtml((item.status || "PROSES ORDER").toUpperCase())}</div>
+            <div class="info-item"><span>Pelanggan:</span> ${escapeHtml(namaPelangganPrint)} (${escapeHtml(item.kd_cus || item.KD_CUS || activeKdCus || "-")})</div>
+            <div class="info-item"><span>Tanggal PO:</span> ${tglPoPrint ? escapeHtml(formatDDMMYYYY(tglPoPrint)) : "-"} ${jamPoPrint ? `(${escapeHtml(jamPoPrint)})` : ""}</div>
+            <div class="info-item"><span>Tgl Kirim / Ket:</span> ${escapeHtml(ketKirimPrint)}</div>
+            <div class="info-item"><span>Pemesan / Admin:</span> ${escapeHtml(namaAdminPrint)}</div>
           </div>
 
           <h3>Detail Pesanan</h3>
@@ -407,29 +439,32 @@ export default function LaporanPOPage() {
               ${
                 Array.isArray(orderItems) && orderItems.length > 0
                   ? orderItems
-                      .map(
-                        (dt: any, i: number) => `
+                      .map((dt: any, i: number) => {
+                        const qty = dt.QTY || dt.qty || dt.jumlah || 1;
+                        const harga = parseFloat(dt.harga || dt.price || 0);
+                        const sub = parseFloat(
+                          dt.subtotal ??
+                            dt.total ??
+                            dt.jumlah_harga ??
+                            qty * (isNaN(harga) ? 0 : harga)
+                        );
+                        return `
                         <tr>
                           <td class="text-center">${i + 1}</td>
-                          <td>${dt.nama_br || dt.nama_brg || dt.nama || dt.product_name || "-"}</td>
-                          <td class="text-right">${dt.QTY || dt.qty || dt.jumlah || 1}</td>
-                          <td class="text-center">${dt.SAT || dt.satuan || "-"}</td>
-                          <td class="text-right">Rp ${parseFloat(dt.harga || dt.price || 0).toLocaleString("id-ID")}</td>
-                          <td class="text-right">Rp ${parseFloat(
-                            dt.subtotal ||
-                              dt.total ||
-                              dt.jumlah_harga ||
-                              (dt.QTY || dt.qty || 1) * (dt.harga || 0)
-                          ).toLocaleString("id-ID")}</td>
+                          <td>${escapeHtml(dt.nama_br || dt.nama_brg || dt.nama || dt.product_name || "-")}</td>
+                          <td class="text-right">${escapeHtml(qty)}</td>
+                          <td class="text-center">${escapeHtml(dt.SAT || dt.satuan || "-")}</td>
+                          <td class="text-right">Rp ${(isNaN(harga) ? 0 : harga).toLocaleString("id-ID")}</td>
+                          <td class="text-right">Rp ${(isNaN(sub) ? 0 : sub).toLocaleString("id-ID")}</td>
                         </tr>
-                      `
-                      )
+                      `;
+                      })
                       .join("")
                   : `<tr><td colspan="6" style="text-align: center; color: #888;">Tidak ada rincian item barang.</td></tr>`
               }
               <tr class="total-row">
                 <td colspan="5" class="text-right">GRAND TOTAL:</td>
-                <td class="text-right">Rp ${grandTotalCalculated.toLocaleString("id-ID")}</td>
+                <td class="text-right">Rp ${(isNaN(grandTotalCalculated) ? 0 : grandTotalCalculated).toLocaleString("id-ID")}</td>
               </tr>
             </tbody>
           </table>
@@ -486,7 +521,7 @@ export default function LaporanPOPage() {
       </Head>
 
       <div className="min-h-screen bg-slate-50/70 py-2.5 sm:py-6 px-2.5 sm:px-4">
-        <div className="w-full max-w-nonespace-y-3 sm:space-y-4">
+        <div className="w-full max-w-none space-y-3 sm:space-y-4">
           {/* Header & Panel Filter Terpadu */}
           <div className="bg-white rounded-2xl shadow-md border border-slate-100 overflow-hidden">
             <div className="bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 text-white px-4 py-3.5 sm:p-5 flex items-center justify-between gap-2">
@@ -500,7 +535,9 @@ export default function LaporanPOPage() {
                   </h1>
                   <p className="text-[11px] text-blue-100">
                     {activeCustomerName ? `${activeCustomerName} ` : ""}
-                    {activeKdCus ? `(${activeKdCus})` : "Riwayat pemesanan & cetak nota PO"}
+                    {activeKdCus
+                      ? `(${activeKdCus})`
+                      : "Riwayat pemesanan & cetak nota PO"}
                   </p>
                 </div>
               </div>
@@ -535,7 +572,9 @@ export default function LaporanPOPage() {
                   </label>
                   <div className="relative">
                     <div className="w-full rounded-xl border border-slate-300 bg-slate-50 px-2.5 sm:px-3 py-2 text-xs sm:text-sm text-slate-800 font-semibold flex items-center justify-between">
-                      <span className="truncate">{formatDDMMYYYY(startDate)}</span>
+                      <span className="truncate">
+                        {formatDDMMYYYY(startDate)}
+                      </span>
                       <FiCalendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                     </div>
                     <input
@@ -553,7 +592,9 @@ export default function LaporanPOPage() {
                   </label>
                   <div className="relative">
                     <div className="w-full rounded-xl border border-slate-300 bg-slate-50 px-2.5 sm:px-3 py-2 text-xs sm:text-sm text-slate-800 font-semibold flex items-center justify-between">
-                      <span className="truncate">{formatDDMMYYYY(endDate)}</span>
+                      <span className="truncate">
+                        {formatDDMMYYYY(endDate)}
+                      </span>
                       <FiCalendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                     </div>
                     <input
@@ -577,7 +618,9 @@ export default function LaporanPOPage() {
                     <option value="ALL">Semua Status</option>
                     <option value="PROSES ORDER">PROSES ORDER</option>
                     <option value="PROSES INPUT">PROSES INPUT</option>
-                    <option value="PROSES PENGAMBILAN">PROSES PENGAMBILAN</option>
+                    <option value="PROSES PENGAMBILAN">
+                      PROSES PENGAMBILAN
+                    </option>
                     <option value="PROSES KIRIM">PROSES KIRIM</option>
                   </select>
                 </div>
@@ -641,7 +684,7 @@ export default function LaporanPOPage() {
                   );
                   const noTran = item.no_tran || item.kd_tran || item.id;
                   const isPrinting = printingId === noTran;
-                  const tglStr = item.tgl ? item.tgl.split("T")[0] : "";
+                  const tglStr = extractYmd(item.tgl);
 
                   return (
                     <div
@@ -692,7 +735,9 @@ export default function LaporanPOPage() {
 
                       {/* Nama & Kode Pelanggan (1 Baris Rapi) */}
                       <div className="flex items-center gap-1.5 text-[11px] sm:text-xs mb-2.5">
-                        <span className="text-slate-400 font-medium">Pelanggan:</span>
+                        <span className="text-slate-400 font-medium">
+                          Pelanggan:
+                        </span>
                         <span className="font-bold text-slate-800 truncate">
                           {item.nama_pelanggan ||
                             item.NAMA_PELANGGAN ||
@@ -709,7 +754,8 @@ export default function LaporanPOPage() {
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-4 text-xs sm:text-sm">
                         <div>
                           <p className="text-slate-400 text-[10px] sm:text-xs flex items-center gap-1">
-                            <FiCalendar className="w-3 h-3 text-blue-500" /> Tanggal PO
+                            <FiCalendar className="w-3 h-3 text-blue-500" />{" "}
+                            Tanggal PO
                           </p>
                           <p className="font-semibold text-slate-800 mt-0.5">
                             {tglStr ? formatDDMMYYYY(tglStr) : "-"}
@@ -723,16 +769,18 @@ export default function LaporanPOPage() {
 
                         <div>
                           <p className="text-slate-400 text-[10px] sm:text-xs flex items-center gap-1">
-                            <FiClock className="w-3 h-3 text-amber-500" /> Tgl Kirim / Ket
+                            <FiClock className="w-3 h-3 text-amber-500" /> Tgl
+                            Kirim / Ket
                           </p>
                           <p className="font-semibold text-slate-800 mt-0.5 truncate">
-                            {item.ket || item.jam || item.tgl_kirim || "-"}
+                            {item.ket || item.tgl_kirim || "-"}
                           </p>
                         </div>
 
                         <div>
                           <p className="text-slate-400 text-[10px] sm:text-xs flex items-center gap-1">
-                            <FiUser className="w-3 h-3 text-purple-500" /> Admin / Pemesan
+                            <FiUser className="w-3 h-3 text-purple-500" /> Admin
+                            / Pemesan
                           </p>
                           <p className="font-semibold text-slate-800 mt-0.5 truncate">
                             {item.nama_admin ||
@@ -815,154 +863,181 @@ export default function LaporanPOPage() {
           )}
         </div>
 
-        {/* POPUP MODAL RINCIAN DETAIL BARANG PO */}
+        {/* POPUP MODAL FULL-SCREEN RINCIAN DETAIL BARANG PO */}
         {showDetailModal && selectedPo && (
-          <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-2.5 sm:p-4 backdrop-blur-xs">
-            <div className="bg-white rounded-2xl w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-150">
-              {/* Header Modal */}
-              <div className="p-3.5 bg-slate-800 text-white flex items-center justify-between">
-                <div>
-                  <h3 className="font-bold text-sm sm:text-base flex items-center gap-2">
-                    <span>
-                      PO #{selectedPo.no_tran || selectedPo.kd_tran || selectedPo.id}
-                    </span>
-                    <span
-                      className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${getStatusBadgeStyle(
-                        selectedPo.status
-                      )}`}
-                    >
-                      {selectedPo.status || "PROSES ORDER"}
-                    </span>
-                  </h3>
-                  <p className="text-[11px] font-semibold text-blue-200 mt-1">
-                    Pelanggan:{" "}
-                    {selectedPo.nama_pelanggan ||
-                      selectedPo.NAMA_PELANGGAN ||
-                      selectedPo.customer_name ||
-                      activeCustomerName ||
-                      "-"}{" "}
-                    ({selectedPo.kd_cus || selectedPo.KD_CUS || activeKdCus || "-"})
-                  </p>
-                  <p className="text-[11px] text-slate-300 mt-0.5">
-                    Tgl PO: {selectedPo.tgl ? formatDDMMYYYY(selectedPo.tgl.split("T")[0]) : "-"}{" "}
-                    {selectedPo.jam || selectedPo.JAM
-                      ? `(${selectedPo.jam || selectedPo.JAM})`
-                      : ""}{" "}
-                    | {selectedPo.ket || `Kirim: ${selectedPo.tgl_kirim || "-"}`} | Admin:{" "}
-                    {selectedPo.nama_admin ||
-                      selectedPo.NAMA_ADMIN ||
-                      selectedPo.nama_adm ||
-                      selectedPo.pemesan ||
-                      selectedPo.user ||
-                      "-"}
-                  </p>
+          <div className="fixed inset-0 z-50 bg-white flex flex-col overflow-hidden">
+            {/* Header Modal Tetap */}
+            <div className="shrink-0 px-4 py-3.5 sm:px-6 bg-slate-800 text-white flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-bold text-sm sm:text-lg flex items-center gap-2 flex-wrap">
+                  <span>
+                    PO #
+                    {selectedPo.no_tran ||
+                      selectedPo.kd_tran ||
+                      selectedPo.id}
+                  </span>
+                  <span
+                    className={`text-[10px] sm:text-xs px-2.5 py-0.5 rounded-full font-bold ${getStatusBadgeStyle(
+                      selectedPo.status
+                    )}`}
+                  >
+                    {selectedPo.status || "PROSES ORDER"}
+                  </span>
+                </h3>
+                <p className="text-xs sm:text-sm font-semibold text-blue-200 mt-1 truncate">
+                  Pelanggan:{" "}
+                  {selectedPo.nama_pelanggan ||
+                    selectedPo.NAMA_PELANGGAN ||
+                    selectedPo.customer_name ||
+                    activeCustomerName ||
+                    "-"}{" "}
+                  (
+                  {selectedPo.kd_cus ||
+                    selectedPo.KD_CUS ||
+                    activeKdCus ||
+                    "-"}
+                  )
+                </p>
+                <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5">
+                  Tgl PO:{" "}
+                  {extractYmd(selectedPo.tgl)
+                    ? formatDDMMYYYY(selectedPo.tgl)
+                    : "-"}{" "}
+                  {selectedPo.jam || selectedPo.JAM
+                    ? `(${selectedPo.jam || selectedPo.JAM})`
+                    : ""}{" "}
+                  | {selectedPo.ket || `Kirim: ${selectedPo.tgl_kirim || "-"}`}{" "}
+                  | Admin:{" "}
+                  {selectedPo.nama_admin ||
+                    selectedPo.NAMA_ADMIN ||
+                    selectedPo.nama_adm ||
+                    selectedPo.pemesan ||
+                    selectedPo.user ||
+                    "-"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDetailModal(false)}
+                className="w-9 h-9 rounded-full bg-slate-700 hover:bg-slate-600 flex items-center justify-center text-slate-200 hover:text-white shrink-0 transition"
+                title="Tutup"
+              >
+                <FiX className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Isi Tabel Barang (Scrollable) */}
+            <div className="flex-1 overflow-y-auto p-3 sm:p-6 bg-slate-50/50">
+              {loadingDetail ? (
+                <div className="py-16 text-center text-slate-500 text-xs sm:text-sm">
+                  <div className="animate-spin w-7 h-7 border-2 border-blue-600 border-t-transparent rounded-full mx-auto mb-2"></div>
+                  Memuat rincian barang...
                 </div>
+              ) : detailItems.length === 0 ? (
+                <div className="py-16 text-center text-slate-400 text-xs sm:text-sm">
+                  Tidak ada rincian item barang pada pesanan ini.
+                </div>
+              ) : (
+                <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto shadow-xs">
+                  <table className="w-full text-left text-xs sm:text-sm border-collapse">
+                    <thead className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200 sticky top-0 z-10">
+                      <tr>
+                        <th className="px-3 py-2.5 text-center w-12">No</th>
+                        <th className="px-3 py-2.5">Nama Barang</th>
+                        <th className="px-3 py-2.5 text-center w-20">Qty</th>
+                        <th className="px-3 py-2.5 text-center w-24">Satuan</th>
+                        <th className="px-3 py-2.5 text-right whitespace-nowrap">
+                          Harga
+                        </th>
+                        <th className="px-3 py-2.5 text-right whitespace-nowrap">
+                          Subtotal
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {detailItems.map((det: any, i: number) => {
+                        const nama =
+                          det.nama_br ||
+                          det.nama_brg ||
+                          det.nama ||
+                          det.KD_BR ||
+                          "-";
+                        const qty = det.QTY || det.qty || det.jumlah || 1;
+                        const sat = det.SAT || det.satuan || "-";
+                        const hrg = parseFloat(det.harga || det.price || 0);
+                        const sub = parseFloat(
+                          det.subtotal ?? det.total ?? qty * hrg
+                        );
+
+                        return (
+                          <tr key={i} className="hover:bg-blue-50/40">
+                            <td className="px-3 py-2.5 text-center text-slate-400 font-mono">
+                              {i + 1}
+                            </td>
+                            <td className="px-3 py-2.5 font-medium text-slate-800">
+                              {nama}
+                            </td>
+                            <td className="px-3 py-2.5 text-center font-bold font-mono text-blue-700 whitespace-nowrap">
+                              {qty}
+                            </td>
+                            <td className="px-3 py-2.5 text-center text-slate-600 uppercase whitespace-nowrap">
+                              {sat}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono text-slate-600 whitespace-nowrap">
+                              Rp {(isNaN(hrg) ? 0 : hrg).toLocaleString("id-ID")}
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
+                              Rp {(isNaN(sub) ? 0 : sub).toLocaleString("id-ID")}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Footer Modal Tetap */}
+            <div className="shrink-0 px-4 py-3 sm:px-6 bg-white border-t border-slate-200 flex items-center justify-between gap-3 text-xs sm:text-sm">
+              <span className="text-slate-500 font-medium">
+                Total:{" "}
+                <b className="text-slate-800">{detailItems.length} barang</b>
+              </span>
+              <div className="flex items-center gap-3">
+                <span className="font-extrabold text-blue-700 font-mono text-sm sm:text-base whitespace-nowrap">
+                  Rp{" "}
+                  {detailItems
+                    .reduce(
+                      (acc, it) =>
+                        acc +
+                        parseFloat(
+                          (it.subtotal ??
+                            (it.QTY || it.qty || 1) * (it.harga || 0)) || 0
+                        ),
+                      0
+                    )
+                    .toLocaleString("id-ID")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handlePrintPDF(selectedPo)}
+                  disabled={
+                    printingId ===
+                    (selectedPo.no_tran || selectedPo.kd_tran || selectedPo.id)
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-red-50 hover:bg-red-600 text-red-600 hover:text-white border border-red-200 rounded-lg font-bold text-xs sm:text-sm active:scale-95 transition disabled:opacity-50"
+                >
+                  <FiPrinter className="w-4 h-4" />
+                  <span>Cetak PDF</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowDetailModal(false)}
-                  className="w-8 h-8 rounded-full bg-slate-700 hover:bg-slate-600 flex items-center justify-center text-slate-300 hover:text-white"
+                  className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg font-bold text-xs sm:text-sm active:scale-95 transition"
                 >
-                  <FiX className="w-5 h-5" />
+                  Tutup
                 </button>
-              </div>
-
-              {/* Isi Tabel Barang */}
-              <div className="p-3 sm:p-4 flex-1 overflow-y-auto">
-                {loadingDetail ? (
-                  <div className="py-12 text-center text-slate-500 text-xs sm:text-sm">
-                    <div className="animate-spin w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full mx-auto mb-2"></div>
-                    Memuat rincian barang...
-                  </div>
-                ) : detailItems.length === 0 ? (
-                  <div className="py-8 text-center text-slate-400 text-xs">
-                    Tidak ada rincian item barang pada pesanan ini.
-                  </div>
-                ) : (
-                  <div className="border border-slate-200 rounded-lg overflow-x-auto">
-                    <table className="w-full text-left text-[11px] sm:text-xs border-collapse">
-                      <thead className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
-                        <tr>
-                          <th className="p-2 text-center w-8">No</th>
-                          <th className="p-2">Nama Barang</th>
-                          <th className="p-2 text-center w-14">Qty</th>
-                          <th className="p-2 text-center w-14">Satuan</th>
-                          <th className="p-2 text-right w-20">Harga</th>
-                          <th className="p-2 text-right w-24">Subtotal</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {detailItems.map((det: any, i: number) => {
-                          const nama =
-                            det.nama_br ||
-                            det.nama_brg ||
-                            det.nama ||
-                            det.KD_BR ||
-                            "-";
-                          const qty = det.QTY || det.qty || det.jumlah || 1;
-                          const sat = det.SAT || det.satuan || "-";
-                          const hrg = parseFloat(det.harga || det.price || 0);
-                          const sub = parseFloat(
-                            det.subtotal || det.total || qty * hrg
-                          );
-
-                          return (
-                            <tr key={i} className="hover:bg-blue-50/40">
-                              <td className="p-2 text-center text-slate-400 font-mono">
-                                {i + 1}
-                              </td>
-                              <td className="p-2 font-medium text-slate-800">
-                                {nama}
-                              </td>
-                              <td className="p-2 text-center font-bold font-mono text-blue-700">
-                                {qty}
-                              </td>
-                              <td className="p-2 text-center text-slate-600 uppercase">
-                                {sat}
-                              </td>
-                              <td className="p-2 text-right font-mono text-slate-600">
-                                Rp {hrg.toLocaleString("id-ID")}
-                              </td>
-                              <td className="p-2 text-right font-mono font-bold text-slate-900">
-                                Rp {sub.toLocaleString("id-ID")}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-
-              {/* Footer Modal Ringkasan */}
-              <div className="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs sm:text-sm">
-                <span className="text-slate-500 font-medium">
-                  Total: <b className="text-slate-800">{detailItems.length} barang</b>
-                </span>
-                <div className="flex items-center gap-3">
-                  <span className="font-extrabold text-blue-700 font-mono text-sm sm:text-base">
-                    Rp{" "}
-                    {detailItems
-                      .reduce(
-                        (acc, it) =>
-                          acc +
-                          parseFloat(
-                            it.subtotal ||
-                              (it.QTY || it.qty || 1) * (it.harga || 0) ||
-                              0
-                          ),
-                        0
-                      )
-                      .toLocaleString("id-ID")}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowDetailModal(false)}
-                    className="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg font-bold text-xs active:scale-95 transition"
-                  >
-                    Tutup
-                  </button>
-                </div>
               </div>
             </div>
           </div>

@@ -36,6 +36,13 @@ interface Barang {
   hpp?: number | string;
   h_anggota?: number | string;
   barcode?: string;
+  foto?: string | null;
+  gambar?: string | null;
+  image?: string | null;
+  image_url?: string | null;
+  foto_url?: string | null;
+  url_foto?: string | null;
+  thumbnail?: string | null;
 }
 
 interface DetailItem {
@@ -142,6 +149,89 @@ const getBarangHppTerakhir = (barang: Barang): number => {
 const getDuplicateNameQtyKey = (item: DetailItem): string =>
   `${(item.nama_br || "").trim().toUpperCase()}||${item.qty || 0}`;
 
+const getBarangImageCandidates = (
+  barang: Barang,
+  baseServerUrl: string
+): string[] => {
+  const raw =
+    barang.foto_url ||
+    barang.image_url ||
+    barang.url_foto ||
+    barang.foto ||
+    barang.gambar ||
+    barang.image ||
+    barang.thumbnail ||
+    "";
+
+  const trimmed = String(raw || "").trim();
+  if (!trimmed || trimmed === "-" || trimmed.toLowerCase() === "null") {
+    return [];
+  }
+
+  if (
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("data:")
+  ) {
+    return [trimmed];
+  }
+
+  const cleanBase = baseServerUrl.replace(/\/$/, "");
+  if (trimmed.startsWith("/")) {
+    return [`${cleanBase}${trimmed}`];
+  }
+
+  if (
+    trimmed.startsWith("uploads/") ||
+    trimmed.startsWith("storage/") ||
+    trimmed.startsWith("images/")
+  ) {
+    return [`${cleanBase}/${trimmed}`];
+  }
+
+  return [
+    `${cleanBase}/uploads/${trimmed}`,
+    `${cleanBase}/images/${trimmed}`,
+  ];
+};
+
+function BarangThumb({
+  barang,
+  baseServerUrl,
+}: {
+  barang: Barang;
+  baseServerUrl: string;
+}) {
+  const candidates = getBarangImageCandidates(barang, baseServerUrl);
+  const [idx, setIdx] = useState<number>(0);
+
+  useEffect(() => {
+    setIdx(0);
+  }, [barang.kd_br]);
+
+  const currentSrc = candidates[idx];
+
+  if (!currentSrc) {
+    return (
+      <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl border border-slate-200 bg-slate-100 flex items-center justify-center shrink-0 text-slate-400">
+        <FiBox className="w-5 h-5" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0 flex items-center justify-center p-0.5">
+      <img
+        src={currentSrc}
+        alt={barang.nama}
+        loading="lazy"
+        onError={() => setIdx((prev) => prev + 1)}
+        className="w-full h-full object-contain rounded-lg"
+      />
+    </div>
+  );
+}
+
 export default function HalamanOpname() {
   const router = useRouter();
   const [authChecked, setAuthChecked] = useState<boolean>(false);
@@ -231,6 +321,7 @@ export default function HalamanOpname() {
   const rawApiUrl =
     process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api";
   const apiUrl = rawApiUrl.replace(/\/$/, "");
+  const baseServerUrl = apiUrl.replace(/\/api\/?$/, "");
 
   const triggerSlashWarning = () => {
     setSlashWarning(true);
@@ -2966,17 +3057,23 @@ export default function HalamanOpname() {
                             : "bg-slate-50/80 hover:bg-teal-50/60 border-slate-200 hover:border-teal-300"
                         }`}
                       >
-                        <div className="min-w-0">
-                          <div className="font-mono text-teal-700 text-xs flex flex-wrap items-center gap-1.5 mb-0.5">
-                            <span className="font-bold">{b.kd_br}</span>
-                            {b.barcode && (
-                              <span className="text-[10px] text-slate-600 bg-white px-1.5 py-0.5 rounded border border-slate-200">
-                                Barcode: {b.barcode}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-slate-900 font-semibold text-xs sm:text-sm break-words">
-                            {b.nama}
+                        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                          <BarangThumb
+                            barang={b}
+                            baseServerUrl={baseServerUrl}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-mono text-teal-700 text-xs flex flex-wrap items-center gap-1.5 mb-0.5">
+                              <span className="font-bold">{b.kd_br}</span>
+                              {b.barcode && (
+                                <span className="text-[10px] text-slate-600 bg-white px-1.5 py-0.5 rounded border border-slate-200">
+                                  Barcode: {b.barcode}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-slate-900 font-semibold text-xs sm:text-sm break-words">
+                              {b.nama}
+                            </div>
                           </div>
                         </div>
                         <div className="text-right shrink-0">

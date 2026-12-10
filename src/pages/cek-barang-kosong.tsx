@@ -74,6 +74,15 @@ const getTodayLocalDate = (): string => {
   return `${year}-${month}-${day}`;
 };
 
+const getYesterdayLocalDate = (): string => {
+  const now = new Date();
+  now.setDate(now.getDate() - 1);
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
 const formatShortDate = (raw?: string | null): string => {
   const s = String(raw || "").trim();
   if (!s || s.toUpperCase() === "NULL") return "-";
@@ -194,8 +203,8 @@ export default function CekBarangKosongPage() {
   const [myKodeCus, setMyKodeCus] = useState<string>("");
   const [authReady, setAuthReady] = useState(false);
 
-  // Filter API (Default: hari ini & toleransi 1 hari)
-  const [tglAwal, setTglAwal] = useState<string>(getTodayLocalDate);
+  // Filter API (Default: kemarin s/d hari ini & toleransi 1 hari)
+  const [tglAwal, setTglAwal] = useState<string>(getYesterdayLocalDate);
   const [tglAkhir, setTglAkhir] = useState<string>(getTodayLocalDate);
   const [kodeCus, setKodeCus] = useState<string>("");
   const [statusPo, setStatusPo] = useState<string>("PROSES KIRIM");
