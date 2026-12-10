@@ -1,10 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/router";
 import Head from "next/head";
 import Link from "next/link";
-import { FiEye, FiEyeOff } from "react-icons/fi";
+import {
+  FiUser,
+  FiMail,
+  FiHash,
+  FiLock,
+  FiEye,
+  FiEyeOff,
+  FiArrowRight,
+  FiShield,
+} from "react-icons/fi";
+import { detectBranchBrand, BranchBrand } from "@/components/Layout/Header";
 
 export default function RegisterPage() {
   const [formData, setFormData] = useState({
@@ -19,7 +29,16 @@ export default function RegisterPage() {
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [loading, setLoading] = useState(false);
+  const [branchBrand, setBranchBrand] = useState<BranchBrand>(() =>
+    detectBranchBrand()
+  );
   const router = useRouter();
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setBranchBrand(detectBranchBrand(window.location.hostname));
+    }
+  }, []);
 
   const getOrCreateDeviceId = () => {
     if (typeof window === "undefined") return "web-device";
@@ -110,154 +129,297 @@ export default function RegisterPage() {
   return (
     <>
       <Head>
-        <title>Daftar Akun - Naripo</title>
+        <title>
+          {branchBrand.subtitle
+            ? `Daftar Akun - ${branchBrand.subtitle}`
+            : "Daftar Akun - Naripo"}
+        </title>
       </Head>
-      <div className="flex min-h-screen items-center justify-center bg-gray-100 p-4 py-8">
-        <div className="w-full max-w-md rounded-2xl bg-white p-6 sm:p-8 shadow-md">
-          <h2 className="mb-6 text-center text-xl sm:text-2xl font-bold text-gray-800">
-            Daftar Akun Baru
-          </h2>
 
-          {error && (
-            <div className="mb-4 rounded-xl bg-red-100 p-3 text-xs sm:text-sm text-red-700">
-              {error}
-            </div>
-          )}
+      <style>{`
+        @keyframes gradientFlow {
+          0% {
+            background-position: 0% 50%;
+          }
+          50% {
+            background-position: 100% 50%;
+          }
+          100% {
+            background-position: 0% 50%;
+          }
+        }
+        @keyframes floatOrbOne {
+          0%, 100% {
+            transform: translate(0px, 0px) scale(1);
+          }
+          50% {
+            transform: translate(28px, 18px) scale(1.15);
+          }
+        }
+        @keyframes floatOrbTwo {
+          0%, 100% {
+            transform: translate(0px, 0px) scale(1);
+          }
+          50% {
+            transform: translate(-24px, -16px) scale(1.12);
+          }
+        }
+        .animated-aurora-header {
+          background: linear-gradient(
+            135deg,
+            #064e3b,
+            #0f766e,
+            #0284c7,
+            #1d4ed8,
+            #0d9488,
+            #065f46
+          );
+          background-size: 300% 300%;
+          animation: gradientFlow 10s ease infinite;
+        }
+        .animated-aurora-btn {
+          background: linear-gradient(
+            90deg,
+            #065f46,
+            #0d9488,
+            #0284c7,
+            #0d9488,
+            #065f46
+          );
+          background-size: 250% 250%;
+          animation: gradientFlow 7s ease infinite;
+        }
+        .orb-one {
+          animation: floatOrbOne 8s ease-in-out infinite;
+        }
+        .orb-two {
+          animation: floatOrbTwo 9s ease-in-out infinite;
+        }
+      `}</style>
 
-          <form onSubmit={handleRegister} className="space-y-4">
-            {/* Nama Lengkap */}
-            <div>
-              <label className="block text-xs sm:text-sm font-medium text-gray-700">
-                Nama Lengkap
-              </label>
-              <input
-                type="text"
-                name="name"
-                value={formData.name}
-                onChange={handleChange}
-                required
-                className="mt-1 w-full rounded-xl border border-gray-300 p-2.5 text-sm focus:border-indigo-500 focus:outline-none"
-                placeholder="Nama Lengkap"
-              />
-              {fieldErrors.name && (
-                <p className="mt-1 text-xs text-red-600">
-                  {fieldErrors.name[0]}
-                </p>
-              )}
-            </div>
+      <div className="min-h-[100dvh] bg-white sm:bg-gradient-to-br sm:from-slate-100 sm:via-cyan-50/40 sm:to-slate-200 flex items-stretch sm:items-center justify-center sm:p-6">
+        <div className="w-full min-h-[100dvh] sm:min-h-0 sm:max-w-md bg-white sm:rounded-[2rem] sm:shadow-2xl sm:border sm:border-slate-100 flex flex-col overflow-hidden">
+          {/* Header Melengkung Atas dengan Animasi Warna */}
+          <div className="relative animated-aurora-header text-white px-6 pt-8 pb-7 rounded-b-[3rem] text-center shadow-lg shrink-0 overflow-hidden">
+            <div className="orb-one absolute -top-12 -left-10 w-44 h-44 rounded-full bg-emerald-300/25 blur-2xl pointer-events-none" />
+            <div className="orb-two absolute -bottom-14 -right-10 w-48 h-48 rounded-full bg-cyan-300/25 blur-2xl pointer-events-none" />
 
-            {/* Email */}
-            <div>
-              <label className="block text-xs sm:text-sm font-medium text-gray-700">
-                Email
-              </label>
-              <input
-                type="email"
-                name="email"
-                value={formData.email}
-                onChange={handleChange}
-                required
-                className="mt-1 w-full rounded-xl border border-gray-300 p-2.5 text-sm focus:border-indigo-500 focus:outline-none"
-                placeholder="contoh@email.com"
-              />
-              {fieldErrors.email && (
-                <p className="mt-1 text-xs text-red-600">
-                  {fieldErrors.email[0]}
-                </p>
-              )}
-            </div>
-
-            {/* Kode Customer (kd_cus) */}
-            <div>
-              <label className="block text-xs sm:text-sm font-medium text-gray-700">
-                Kode Customer (KD CUS)
-              </label>
-              <input
-                type="text"
-                name="kd_cus"
-                value={formData.kd_cus}
-                onChange={handleChange}
-                required
-                className="mt-1 w-full uppercase rounded-xl border border-gray-300 p-2.5 text-sm focus:border-indigo-500 focus:outline-none"
-                placeholder="Masukkan Kode Customer"
-              />
-              {fieldErrors.kd_cus && (
-                <p className="mt-1 text-xs text-red-600">
-                  {fieldErrors.kd_cus[0]}
-                </p>
-              )}
-            </div>
-
-            {/* Password */}
-            <div>
-              <label className="block text-xs sm:text-sm font-medium text-gray-700">
-                Password
-              </label>
-              <div className="relative mt-1">
-                <input
-                  type={showPassword ? "text" : "password"}
-                  name="password"
-                  value={formData.password}
-                  onChange={handleChange}
-                  required
-                  minLength={6}
-                  className="w-full rounded-xl border border-gray-300 p-2.5 pr-10 text-sm focus:border-indigo-500 focus:outline-none"
-                  placeholder="Minimal 6 karakter"
+            <div className="relative z-10">
+              <div className="inline-flex items-center justify-center w-13 h-13 rounded-2xl bg-white/15 border border-white/30 backdrop-blur-md shadow-lg mb-2.5">
+                <img
+                  src={branchBrand.logo}
+                  alt={`Logo ${branchBrand.subtitle || "Niaga"}`}
+                  className="w-9 h-9 object-contain drop-shadow"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).src =
+                      "/Logo_Niaga192X192.png";
+                  }}
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  tabIndex={-1}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600"
+              </div>
+
+              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white drop-shadow-xs">
+                Koperasi Niaga Abadi
+              </h1>
+              {branchBrand.subtitle && (
+                <p className="text-xs font-bold text-cyan-200 tracking-widest uppercase mt-0.5">
+                  {branchBrand.subtitle}
+                </p>
+              )}
+
+              {/* Area Sudah Punya Akun + Tombol Pill Masuk */}
+              <div className="mt-4 flex flex-col items-center gap-1.5">
+                <span className="text-[11px] font-medium text-white/80">
+                  Sudah memiliki akun?
+                </span>
+                <Link
+                  href="/login"
+                  className="inline-flex items-center justify-center px-8 py-1.5 rounded-full border border-white/80 bg-white/10 backdrop-blur-xs text-white hover:bg-white/20 font-bold text-xs sm:text-sm transition active:scale-95"
                 >
-                  {showPassword ? (
-                    <FiEyeOff className="w-4 h-4" />
+                  Masuk di sini
+                </Link>
+              </div>
+            </div>
+          </div>
+
+          {/* Bagian Form Daftar Akun */}
+          <div className="flex-1 flex flex-col justify-between px-6 sm:px-8 pt-6 pb-6 bg-white">
+            <div>
+              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-800 text-center mb-5">
+                Daftar Akun Baru
+              </h2>
+
+              {error && (
+                <div className="mb-4 rounded-xl bg-red-50 border border-red-200 p-3 text-xs sm:text-sm text-red-600 flex items-center gap-2">
+                  <span className="shrink-0 font-bold">⚠️</span>
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleRegister} className="space-y-3.5">
+                {/* Nama Lengkap */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Nama Lengkap
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      name="name"
+                      value={formData.name}
+                      onChange={handleChange}
+                      required
+                      className="w-full pl-4 pr-11 py-3 bg-slate-100 border border-transparent rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-500/20 transition-all"
+                      placeholder="Nama Lengkap"
+                    />
+                    <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-slate-500">
+                      <FiUser className="w-4 h-4" />
+                    </div>
+                  </div>
+                  {fieldErrors.name && (
+                    <p className="mt-1 text-xs text-red-600">
+                      {fieldErrors.name[0]}
+                    </p>
+                  )}
+                </div>
+
+                {/* Email */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Email
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="email"
+                      name="email"
+                      value={formData.email}
+                      onChange={handleChange}
+                      required
+                      className="w-full pl-4 pr-11 py-3 bg-slate-100 border border-transparent rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-500/20 transition-all"
+                      placeholder="contoh@email.com"
+                    />
+                    <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-slate-500">
+                      <FiMail className="w-4 h-4" />
+                    </div>
+                  </div>
+                  {fieldErrors.email && (
+                    <p className="mt-1 text-xs text-red-600">
+                      {fieldErrors.email[0]}
+                    </p>
+                  )}
+                </div>
+
+                {/* Kode Customer (kd_cus) */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Kode Customer (KD CUS)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      name="kd_cus"
+                      value={formData.kd_cus}
+                      onChange={handleChange}
+                      required
+                      className="w-full pl-4 pr-11 py-3 uppercase bg-slate-100 border border-transparent rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-500/20 transition-all"
+                      placeholder="Masukkan Kode Customer"
+                    />
+                    <div className="absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-slate-500">
+                      <FiHash className="w-4 h-4" />
+                    </div>
+                  </div>
+                  {fieldErrors.kd_cus && (
+                    <p className="mt-1 text-xs text-red-600">
+                      {fieldErrors.kd_cus[0]}
+                    </p>
+                  )}
+                </div>
+
+                {/* Password */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
+                      <FiLock className="w-4 h-4" />
+                    </div>
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      name="password"
+                      value={formData.password}
+                      onChange={handleChange}
+                      required
+                      minLength={6}
+                      className="w-full pl-10 pr-11 py-3 bg-slate-100 border border-transparent rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-500/20 transition-all"
+                      placeholder="Minimal 6 karakter"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      tabIndex={-1}
+                      className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-500 hover:text-slate-700 transition"
+                    >
+                      {showPassword ? (
+                        <FiEyeOff className="w-4 h-4" />
+                      ) : (
+                        <FiEye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                  {fieldErrors.password && (
+                    <p className="mt-1 text-xs text-red-600">
+                      {fieldErrors.password[0]}
+                    </p>
+                  )}
+                </div>
+
+                {/* Konfirmasi Password */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Konfirmasi Password
+                  </label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-500">
+                      <FiLock className="w-4 h-4" />
+                    </div>
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      name="password_confirmation"
+                      value={formData.password_confirmation}
+                      onChange={handleChange}
+                      required
+                      className="w-full pl-10 pr-4 py-3 bg-slate-100 border border-transparent rounded-xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:border-teal-600 focus:bg-white focus:ring-2 focus:ring-teal-500/20 transition-all"
+                      placeholder="Ulangi password"
+                    />
+                  </div>
+                </div>
+
+                {/* Tombol Submit Pill Gradasi Bergerak */}
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="animated-aurora-btn w-full mt-2 py-3.5 px-5 rounded-full font-bold text-xs sm:text-sm text-white hover:brightness-110 active:scale-[0.99] transition shadow-lg shadow-teal-600/25 flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  {loading ? (
+                    <>
+                      <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+                      <span>Memproses...</span>
+                    </>
                   ) : (
-                    <FiEye className="w-4 h-4" />
+                    <>
+                      <span>Daftar Sekarang</span>
+                      <FiArrowRight className="w-4 h-4" />
+                    </>
                   )}
                 </button>
-              </div>
-              {fieldErrors.password && (
-                <p className="mt-1 text-xs text-red-600">
-                  {fieldErrors.password[0]}
-                </p>
-              )}
+              </form>
             </div>
 
-            {/* Konfirmasi Password */}
-            <div>
-              <label className="block text-xs sm:text-sm font-medium text-gray-700">
-                Konfirmasi Password
-              </label>
-              <input
-                type={showPassword ? "text" : "password"}
-                name="password_confirmation"
-                value={formData.password_confirmation}
-                onChange={handleChange}
-                required
-                className="mt-1 w-full rounded-xl border border-gray-300 p-2.5 text-sm focus:border-indigo-500 focus:outline-none"
-                placeholder="Ulangi password"
-              />
+            {/* Footer Keamanan */}
+            <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
+              <FiShield className="w-3.5 h-3.5 text-emerald-500" />
+              <span>Jalur Akses Aman & Terenkripsi</span>
             </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full rounded-xl bg-indigo-600 py-2.5 font-semibold text-white hover:bg-indigo-700 transition disabled:opacity-50"
-            >
-              {loading ? "Memproses..." : "Daftar Sekarang"}
-            </button>
-          </form>
-
-          {/* Link Kembali ke Login */}
-          <div className="mt-6 border-t border-gray-200 pt-4 text-center">
-            <p className="text-sm text-gray-600 mb-2">Sudah memiliki akun?</p>
-            <Link
-              href="/login"
-              className="font-semibold text-indigo-600 hover:text-indigo-500 underline underline-offset-2"
-            >
-              Masuk di sini
-            </Link>
           </div>
         </div>
       </div>
