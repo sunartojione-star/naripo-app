@@ -257,16 +257,16 @@ export default function Home() {
 
   if (!isMounted) return null;
 
-  // KHUSUS ROLE KARYAWAN: HANYA TAMPIL MENU STOK OPNAME & SO BS
+ // KHUSUS ROLE KARYAWAN: HANYA TAMPIL MENU STOK OPNAME, SO BS & ORDER KASIR
   if (isKaryawan) {
     return (
       <Layout>
-        <div className="w-full max-w-nonemx-auto px-3 sm:px-6 py-6 sm:py-10">
+        <div className="w-full max-w-none mx-auto px-3 sm:px-6 py-6 sm:py-10">
           <div className="bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 text-white rounded-2xl p-5 sm:p-7 shadow-md">
             <p className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-blue-100 mb-3 text-center">
               Menu Karyawan
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
               <button
                 type="button"
                 onClick={handleStokOpname}
@@ -283,6 +283,15 @@ export default function Home() {
               >
                 <FiBox className="w-5 h-5 shrink-0" />
                 <span>SO BS</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigateWithAuth("/order-kasir")}
+                className="bg-cyan-400 hover:bg-cyan-300 active:scale-95 text-slate-900 px-4 py-5 rounded-xl font-extrabold transition shadow-sm flex items-center justify-center gap-2 text-sm sm:text-base"
+              >
+                <FiMaximize className="w-5 h-5 shrink-0" />
+                <span>ORDER KASIR (PO)</span>
               </button>
             </div>
           </div>

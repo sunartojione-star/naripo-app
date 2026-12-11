@@ -6,10 +6,11 @@ export const useCartStore = create()(
     (set, get): any => ({
       items: [],
 
-      // Tambah produk ke keranjang
-      addToCart: (product: any, quantity = 1) => {
+      // Tambah produk ke keranjang (mendukung varian/rasa opsional)
+      addToCart: (product: any, quantity = 1, rasa = "") => {
         const currentItems = get().items || [];
         const productId = product.kd_br || product.id;
+        const cleanRasa = String(rasa || "").trim();
 
         const existingIndex = currentItems.findIndex((item: any) => {
           const itemId =
@@ -19,14 +20,22 @@ export const useCartStore = create()(
 
         if (existingIndex > -1) {
           const updatedItems = [...currentItems];
-          const currentQty =
-            updatedItems[existingIndex].quantity ||
-            updatedItems[existingIndex].qty ||
-            1;
+          const currentItem = updatedItems[existingIndex];
+          const currentQty = currentItem.quantity || currentItem.qty || 1;
+          const nextRasa =
+            cleanRasa !== ""
+              ? cleanRasa
+              : currentItem.rasa ||
+                (currentItem.variant && currentItem.variant !== "-"
+                  ? currentItem.variant
+                  : "");
+
           updatedItems[existingIndex] = {
-            ...updatedItems[existingIndex],
+            ...currentItem,
             quantity: currentQty + quantity,
             qty: currentQty + quantity,
+            rasa: nextRasa,
+            variant: nextRasa || "-",
           };
           set({ items: updatedItems });
         } else {
@@ -37,7 +46,8 @@ export const useCartStore = create()(
                 product,
                 quantity,
                 qty: quantity,
-                variant: "-", // Default varian rasa '-'
+                rasa: cleanRasa,
+                variant: cleanRasa || "-",
               },
             ],
           });
@@ -65,7 +75,11 @@ export const useCartStore = create()(
           const itemId =
             item.product?.kd_br || item.product?.id || item.kd_br || item.id;
           if (itemId === id) {
-            return { ...item, variant: variant };
+            return {
+              ...item,
+              variant: variant || "-",
+              rasa: variant,
+            };
           }
           return item;
         });

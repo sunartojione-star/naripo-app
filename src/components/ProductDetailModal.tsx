@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/router";
 import { useCartStore } from "@/store/cartStore";
 import { Barang } from "@/components/ProductCard";
+import { flyToCartAnimation } from "@/utils/flyToCart";
 import {
   FiArrowLeft,
   FiShoppingCart,
@@ -14,6 +15,8 @@ import {
   FiRefreshCw,
   FiAlertTriangle,
   FiX,
+  FiMinus,
+  FiPlus,
 } from "react-icons/fi";
 
 interface ProductDetailModalProps {
@@ -29,9 +32,14 @@ export default function ProductDetailModal({
 }: ProductDetailModalProps) {
   const router = useRouter();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const qtyFieldRef = useRef<HTMLInputElement>(null);
+  const modalImgRef = useRef<HTMLDivElement>(null);
+  const headerCartBtnRef = useRef<HTMLButtonElement>(null);
 
   const [qtyInput, setQtyInput] = useState<string>("1");
+  const [rasaInput, setRasaInput] = useState<string>("");
   const [isAdded, setIsAdded] = useState<boolean>(false);
+  const [showQtyModal, setShowQtyModal] = useState<boolean>(false);
   const [showDuplicatePopup, setShowDuplicatePopup] = useState<boolean>(false);
   const [recommendations, setRecommendations] = useState<Barang[]>([]);
   const [loadingRecs, setLoadingRecs] = useState<boolean>(false);
@@ -60,11 +68,26 @@ export default function ProductDetailModal({
     return `${baseUrl}/uploads/${gambar}`;
   };
 
-  // Reset qty & scroll ke atas setiap kali produk yang dipilih berubah
+  // Reset qty, prefill varian jika sudah ada di keranjang, & scroll ke atas saat produk berubah
   useEffect(() => {
     if (!product) return;
     setQtyInput("1");
+    const found = Array.isArray(cartItems)
+      ? cartItems.find((item: any) => {
+          const p = item?.product || item;
+          return (
+            String(p?.kd_br || item?.kd_br || "").trim() ===
+            String(product.kd_br || "").trim()
+          );
+        })
+      : null;
+    const existingRasaRaw =
+      found?.rasa ||
+      (found?.variant && found.variant !== "-" ? found.variant : "") ||
+      "";
+    setRasaInput(String(existingRasaRaw));
     setIsAdded(false);
+    setShowQtyModal(false);
     setShowDuplicatePopup(false);
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTo({ top: 0, behavior: "smooth" });
@@ -142,35 +165,73 @@ export default function ProductDetailModal({
     ? existingCartItem.quantity || existingCartItem.qty || 1
     : 0;
 
-  const commitAddToCart = () => {
-    if (typeof addToCart === "function") {
-      addToCart({
-        ...product,
-        kd_br: product.kd_br,
-        nama: product.nama,
-        harga: hargaNum,
-        h_anggota: product.h_anggota,
-        satuan: product.satuan,
-        gambar: product.gambar,
-        qty: parsedQty,
-        quantity: parsedQty,
-      });
-    }
-    setIsAdded(true);
-    setTimeout(() => setIsAdded(false), 1500);
-  };
+  const handleOpenQtyModal = () => {
+    setQtyInput("1");
+    const existingRasaRaw =
+      existingCartItem?.rasa ||
+      (existingCartItem?.variant && existingCartItem.variant !== "-"
+        ? existingCartItem.variant
+        : "");
+    setRasaInput(String(existingRasaRaw || ""));
 
-  const handleAddToCart = () => {
     if (existingCartItem) {
       setShowDuplicatePopup(true);
       return;
     }
-    commitAddToCart();
+    setShowQtyModal(true);
+  };
+
+  const handleConfirmAddToCart = (
+    e: React.FormEvent | React.MouseEvent,
+    goToCart: boolean = false
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (!goToCart) {
+      flyToCartAnimation(modalImgRef.current, imgSrc, headerCartBtnRef.current);
+    }
+
+    if (typeof addToCart === "function") {
+      addToCart(
+        {
+          ...product,
+          kd_br: product.kd_br,
+          nama: product.nama,
+          harga: hargaNum,
+          h_anggota: product.h_anggota,
+          satuan: product.satuan,
+          gambar: product.gambar,
+        },
+        parsedQty,
+        rasaInput.trim()
+      );
+      setIsAdded(true);
+      setTimeout(() => setIsAdded(false), 1500);
+    }
+
+    setShowQtyModal(false);
+    if (goToCart) {
+      onClose();
+      router.push("/cart");
+    }
   };
 
   const handleBuyNow = () => {
-    if (!existingCartItem) {
-      commitAddToCart();
+    if (!existingCartItem && typeof addToCart === "function") {
+      addToCart(
+        {
+          ...product,
+          kd_br: product.kd_br,
+          nama: product.nama,
+          harga: hargaNum,
+          h_anggota: product.h_anggota,
+          satuan: product.satuan,
+          gambar: product.gambar,
+        },
+        parsedQty,
+        rasaInput.trim()
+      );
     }
     onClose();
     router.push("/cart");
@@ -214,6 +275,7 @@ export default function ProductDetailModal({
           </h2>
 
           <button
+            ref={headerCartBtnRef}
             type="button"
             onClick={() => {
               onClose();
@@ -358,39 +420,6 @@ export default function ProductDetailModal({
 
         {/* BAR AKSI STICKY DI BAWAH */}
         <div className="bg-white border-t border-gray-200 px-3 py-2.5 flex items-center gap-2 shrink-0">
-          {/* Input Qty */}
-          <div className="flex items-center border border-gray-300 rounded-xl overflow-hidden shrink-0">
-            <button
-              type="button"
-              onClick={() =>
-                setQtyInput((prev) =>
-                  String(Math.max(1, (parseInt(prev, 10) || 1) - 1))
-                )
-              }
-              className="w-8 h-9 bg-gray-50 hover:bg-gray-100 text-gray-700 font-bold text-sm"
-            >
-              -
-            </button>
-            <input
-              type="number"
-              min={1}
-              inputMode="numeric"
-              value={qtyInput}
-              onChange={(e) => setQtyInput(e.target.value)}
-              onFocus={(e) => e.target.select()}
-              className="w-11 h-9 text-center text-xs font-bold text-gray-800 focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={() =>
-                setQtyInput((prev) => String((parseInt(prev, 10) || 0) + 1))
-              }
-              className="w-8 h-9 bg-gray-50 hover:bg-gray-100 text-gray-700 font-bold text-sm"
-            >
-              +
-            </button>
-          </div>
-
           <button
             type="button"
             onClick={handleBuyNow}
@@ -401,8 +430,8 @@ export default function ProductDetailModal({
 
           <button
             type="button"
-            onClick={handleAddToCart}
-            className={`flex-1 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-white flex items-center justify-center gap-1 transition active:scale-[0.98] ${
+            onClick={handleOpenQtyModal}
+            className={`flex-1 py-2.5 rounded-xl font-bold text-xs sm:text-sm text-white flex items-center justify-center gap-1.5 transition active:scale-[0.98] ${
               isAdded
                 ? "bg-emerald-600 hover:bg-emerald-700"
                 : "bg-blue-600 hover:bg-blue-700"
@@ -422,10 +451,198 @@ export default function ProductDetailModal({
           </button>
         </div>
 
+        {/* POPUP BOTTOM-SHEET ATUR JUMLAH & VARIAN/RASA SAMA SEPERTI PRODUCTCARD */}
+        {showQtyModal && (
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center z-[60] p-0 sm:p-4"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setShowQtyModal(false);
+            }}
+          >
+            <form
+              onSubmit={(e) => handleConfirmAddToCart(e, false)}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col animate-in fade-in slide-in-from-bottom-4 duration-150"
+            >
+              {/* Handle bar atas */}
+              <div className="pt-2.5 pb-1 flex justify-center sm:hidden">
+                <div className="w-10 h-1 rounded-full bg-slate-300" />
+              </div>
+
+              <div className="px-4 pt-2 pb-4 sm:p-5 space-y-4 overflow-y-auto">
+                {/* Info Produk + Thumbnail Gambar */}
+                <div className="flex items-start gap-3">
+                  <div
+                    ref={modalImgRef}
+                    className="w-20 h-20 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center"
+                  >
+                    {imgSrc ? (
+                      <img
+                        src={imgSrc}
+                        alt={product.nama}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <FiShoppingCart className="w-6 h-6 text-slate-400" />
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1 pr-1">
+                    <h4 className="font-bold text-slate-800 text-xs sm:text-sm leading-snug line-clamp-2">
+                      {product.nama}
+                    </h4>
+                    <p className="text-base sm:text-lg font-extrabold text-orange-600 font-mono mt-1">
+                      Rp {hargaNum.toLocaleString("id-ID")}
+                    </p>
+                    <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                      <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
+                        Satuan: {product.satuan || "DUS"}
+                      </span>
+                      {product.kd && (
+                        <span className="text-[10px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+                          KD: {product.kd}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowQtyModal(false)}
+                    className="text-slate-400 hover:text-slate-600 p-1.5 rounded-full hover:bg-slate-100 shrink-0 transition"
+                    title="Tutup"
+                  >
+                    <FiX className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="border-t border-slate-100 pt-3.5 space-y-3">
+                  {/* Input Varian / Rasa (Opsional) */}
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-800">
+                      Varian / Rasa{" "}
+                      <span className="text-slate-400 font-normal">
+                        (Opsional)
+                      </span>
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      enterKeyHint="done"
+                      value={rasaInput}
+                      onChange={(e) => setRasaInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      placeholder="Ketik varian / rasa jika ada (cth: Coklat, Keju)..."
+                      className="w-full px-3 py-2 text-xs sm:text-sm text-slate-800 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-orange-500 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Baris Atur Jumlah */}
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-bold text-slate-800 text-xs sm:text-sm">
+                      Atur Jumlah
+                    </span>
+
+                    <div className="inline-flex items-center border border-slate-300 rounded-xl overflow-hidden bg-white shadow-xs">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQtyInput((prev) =>
+                            String(Math.max(1, (parseInt(prev, 10) || 1) - 1))
+                          )
+                        }
+                        className="w-10 h-10 bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center active:scale-95 transition"
+                        aria-label="Kurangi jumlah"
+                      >
+                        <FiMinus className="w-4 h-4" />
+                      </button>
+
+                      <input
+                        ref={qtyFieldRef}
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        enterKeyHint="done"
+                        maxLength={4}
+                        value={qtyInput}
+                        onFocus={(e) => e.target.select()}
+                        onBlur={() => {
+                          const n = parseInt(qtyInput, 10);
+                          setQtyInput(String(!n || n < 1 ? 1 : n));
+                        }}
+                        onChange={(e) => {
+                          const cleaned = e.target.value.replace(/\D/g, "");
+                          setQtyInput(cleaned);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            qtyFieldRef.current?.blur();
+                          }
+                        }}
+                        className="w-16 h-10 text-center text-sm sm:text-base font-extrabold font-mono text-slate-900 bg-white focus:bg-orange-50/40 focus:outline-none border-x border-slate-200"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQtyInput((prev) =>
+                            String((parseInt(prev, 10) || 0) + 1)
+                          )
+                        }
+                        className="w-10 h-10 bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center active:scale-95 transition"
+                        aria-label="Tambah jumlah"
+                      >
+                        <FiPlus className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Subtotal */}
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-xl px-3.5 py-2.5 flex items-center justify-between text-xs">
+                    <span className="text-slate-600 font-semibold">
+                      Subtotal ({parsedQty} {product.satuan || "DUS"}):
+                    </span>
+                    <span className="font-extrabold text-blue-700 font-mono text-sm">
+                      Rp {(hargaNum * parsedQty).toLocaleString("id-ID")}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Tombol Aksi */}
+                <div className="flex items-center gap-2.5 pt-1 pb-2 sm:pb-0">
+                  <button
+                    type="button"
+                    onClick={(e) => handleConfirmAddToCart(e, true)}
+                    className="flex-1 py-3 px-4 rounded-xl border-2 border-orange-500 text-orange-600 hover:bg-orange-50 font-bold text-xs sm:text-sm active:scale-95 transition"
+                  >
+                    Beli Sekarang
+                  </button>
+                  <button
+                    type="submit"
+                    className="py-3 px-5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition shrink-0"
+                  >
+                    <FiPlus className="w-4 h-4" />
+                    <FiShoppingCart className="w-4 h-4" />
+                    <span>Keranjang</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        )}
+
         {/* POPUP PERINGATAN: BARANG WES NANG KERANJANG */}
         {showDuplicatePopup && (
           <div
-            className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+            className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
             onClick={() => setShowDuplicatePopup(false)}
           >
             <div
@@ -472,11 +689,11 @@ export default function ProductDetailModal({
                     type="button"
                     onClick={() => {
                       setShowDuplicatePopup(false);
-                      commitAddToCart();
+                      setShowQtyModal(true);
                     }}
                     className="py-2.5 px-3 rounded-xl border border-gray-300 text-gray-700 font-bold text-xs hover:bg-gray-50 active:scale-95 transition"
                   >
-                    Tetap Tambah (+{parsedQty})
+                    Tetap Tambah
                   </button>
                   <button
                     type="button"

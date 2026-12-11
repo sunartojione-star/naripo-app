@@ -237,6 +237,7 @@ export default function HalamanOpname() {
   const [authChecked, setAuthChecked] = useState<boolean>(false);
   const [canAccessRekonsiliasi, setCanAccessRekonsiliasi] =
     useState<boolean>(false);
+  const [isKaryawan, setIsKaryawan] = useState<boolean>(false);
   const [isMounted, setIsMounted] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
 
@@ -472,6 +473,7 @@ export default function HalamanOpname() {
           u.is_admin === 1;
 
         setCanAccessRekonsiliasi(isAdminOrPengurus);
+        setIsKaryawan(role === "karyawan");
       }
     } catch (e) {
       console.error("Gagal membaca data user:", e);
@@ -737,7 +739,7 @@ export default function HalamanOpname() {
 
   // Buka Modal Riwayat / Pilih Buku Edit (Proses 1 & Proses 2)
   const handleOpenEditMode = () => {
-    if (loading || loadingEditDetails || deletingBook) return;
+    if (isKaryawan || loading || loadingEditDetails || deletingBook) return;
     saveCurrentCreateDraft(opnameStage);
     setEditBookSearch("");
     setShowEditPickerModal(true);
@@ -1036,7 +1038,7 @@ export default function HalamanOpname() {
 
   // Otomatis masuk ke Mode Edit Proses 2 jika dibuka dari Cek Analisa (?edit_no_buku=...&apply_acc=1)
   useEffect(() => {
-    if (!isMounted || !authChecked || !router.isReady) return;
+    if (!isMounted || !authChecked || isKaryawan || !router.isReady) return;
     const rawEditNoBuku =
       typeof router.query.edit_no_buku === "string"
         ? router.query.edit_no_buku.trim()
@@ -1050,7 +1052,7 @@ export default function HalamanOpname() {
 
     saveCurrentCreateDraft(opnameStage);
     void loadBookForEditByNoBuku(rawEditNoBuku, undefined, applyAcc, 2);
-  }, [isMounted, authChecked, router.isReady, router.query]);
+  }, [isMounted, authChecked, isKaryawan, router.isReady, router.query]);
 
   const handleStageChange = (nextStage: OpnameStage) => {
     if (nextStage === opnameStage || loading || loadingEditDetails) return;
@@ -1894,7 +1896,7 @@ export default function HalamanOpname() {
       )}`
     : "/opname/rekonsiliasi";
 
-  const isEditMode = formMode === "edit" && editingNoBuku !== null;
+  const isEditMode = !isKaryawan && formMode === "edit" && editingNoBuku !== null;
 
   const normalizedNoBuku = noBuku.trim().toUpperCase();
   const isNoBukuInP1Options = p1BookOptions.some(
@@ -2074,35 +2076,37 @@ export default function HalamanOpname() {
                 </button>
               </div>
 
-              {/* Menu Input Baru & Riwayat / Edit (untuk Proses 1 dan Proses 2) */}
-              <div className="inline-flex rounded-lg border border-amber-200 bg-amber-50/70 p-0.5">
-                <button
-                  type="button"
-                  onClick={handleSwitchToCreateMode}
-                  disabled={loading || loadingEditDetails}
-                  className={`px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
-                    !isEditMode
-                      ? "bg-white text-slate-900 shadow-xs border border-slate-200"
-                      : "text-amber-800 hover:text-amber-950"
-                  }`}
-                >
-                  <FiPlus className="w-3.5 h-3.5" />
-                  Input Baru
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOpenEditMode}
-                  disabled={loading || loadingEditDetails}
-                  className={`px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
-                    isEditMode
-                      ? "bg-amber-600 text-white shadow-xs"
-                      : "text-amber-800 hover:bg-amber-100"
-                  }`}
-                >
-                  <FiFolder className="w-3.5 h-3.5" />
-                  {isEditMode ? "Pilih Buku Lain" : `Riwayat P${opnameStage}`}
-                </button>
-              </div>
+              {/* Menu Input Baru & Riwayat / Edit (disembunyikan untuk role karyawan) */}
+              {!isKaryawan && (
+                <div className="inline-flex rounded-lg border border-amber-200 bg-amber-50/70 p-0.5">
+                  <button
+                    type="button"
+                    onClick={handleSwitchToCreateMode}
+                    disabled={loading || loadingEditDetails}
+                    className={`px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
+                      !isEditMode
+                        ? "bg-white text-slate-900 shadow-xs border border-slate-200"
+                        : "text-amber-800 hover:text-amber-950"
+                    }`}
+                  >
+                    <FiPlus className="w-3.5 h-3.5" />
+                    Input Baru
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenEditMode}
+                    disabled={loading || loadingEditDetails}
+                    className={`px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-bold transition flex items-center gap-1 ${
+                      isEditMode
+                        ? "bg-amber-600 text-white shadow-xs"
+                        : "text-amber-800 hover:bg-amber-100"
+                    }`}
+                  >
+                    <FiFolder className="w-3.5 h-3.5" />
+                    {isEditMode ? "Pilih Buku Lain" : `Riwayat P${opnameStage}`}
+                  </button>
+                </div>
+              )}
 
               <Link
                 href="/opname/so-bs"
@@ -3111,7 +3115,7 @@ export default function HalamanOpname() {
         )}
 
         {/* MODAL RIWAYAT BUKU OPNAME (PROSES 1: EDIT & HAPUS | PROSES 2: EDIT SAJA) */}
-        {showEditPickerModal && (
+        {!isKaryawan && showEditPickerModal && (
           <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center z-[65] p-3 sm:p-4">
             <div className="bg-white border border-slate-200 w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[85vh] animate-in fade-in zoom-in-95 duration-150">
               <div
@@ -3280,7 +3284,7 @@ export default function HalamanOpname() {
         )}
 
         {/* MODAL KONFIRMASI HAPUS RIWAYAT BUKU (KHUSUS PROSES 1) */}
-        {deleteBookTarget && opnameStage === 1 && (
+        {!isKaryawan && deleteBookTarget && opnameStage === 1 && (
           <div className="fixed inset-0 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center z-[72] p-4">
             <div className="bg-white border border-slate-200 w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl flex flex-col animate-in fade-in zoom-in-95 duration-150">
               <div className="p-4 bg-red-600 text-white flex items-center gap-2.5">

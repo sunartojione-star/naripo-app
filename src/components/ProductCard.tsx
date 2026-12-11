@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/router";
 import { useCartStore } from "@/store/cartStore";
+import { flyToCartAnimation } from "@/utils/flyToCart";
 import {
   FiHeart,
   FiShoppingCart,
@@ -14,6 +15,8 @@ import {
   FiFolder,
   FiAlertTriangle,
   FiAlertCircle,
+  FiMinus,
+  FiPlus,
 } from "react-icons/fi";
 
 export interface Barang {
@@ -55,6 +58,7 @@ export default function ProductCard({
   const [showQtyModal, setShowQtyModal] = useState<boolean>(false);
   const [showDuplicatePopup, setShowDuplicatePopup] = useState<boolean>(false);
   const [qtyInput, setQtyInput] = useState<string>("1");
+  const [rasaInput, setRasaInput] = useState<string>("");
 
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
 
@@ -86,6 +90,8 @@ export default function ProductCard({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const barcodeInputRef = useRef<HTMLInputElement>(null);
+  const qtyFieldRef = useRef<HTMLInputElement>(null);
+  const modalImgRef = useRef<HTMLDivElement>(null);
 
   const addToCart = useCartStore(
     (state: any) => state.addToCart || state.addItem
@@ -389,7 +395,6 @@ export default function ProductCard({
       const formData = new FormData();
       formData.append("_method", "PUT");
 
-      // Hanya kirim barcode jika valid dan benar-benar berubah (hindari kirim "0" atau "" yang duplikat)
       if (!isBarcodeEmpty && trimmedBarcode !== currentBarcode) {
         formData.append("barcode", trimmedBarcode);
       }
@@ -467,6 +472,14 @@ export default function ProductCard({
     e.preventDefault();
     e.stopPropagation();
     setQtyInput("1");
+
+    const existingRasaRaw =
+      existingCartItem?.rasa ||
+      (existingCartItem?.variant && existingCartItem.variant !== "-"
+        ? existingCartItem.variant
+        : "");
+    setRasaInput(String(existingRasaRaw || ""));
+
     if (existingCartItem) {
       setShowDuplicatePopup(true);
       return;
@@ -474,19 +487,32 @@ export default function ProductCard({
     setShowQtyModal(true);
   };
 
-  const handleConfirmAddToCart = (e: React.FormEvent | React.MouseEvent) => {
+  const handleConfirmAddToCart = (
+    e: React.FormEvent | React.MouseEvent,
+    goToCart: boolean = false
+  ) => {
     e.preventDefault();
     e.stopPropagation();
     const parsedQty = Math.max(1, parseInt(qtyInput, 10) || 1);
+    const cleanRasa = rasaInput.trim();
+
+    if (!goToCart) {
+      flyToCartAnimation(modalImgRef.current, imageSrc);
+    }
+
     if (addToCart) {
       addToCart(
         { ...product, gambar: currentGambar, barcode: currentBarcode },
-        parsedQty
+        parsedQty,
+        cleanRasa
       );
       setIsAdded(true);
       setTimeout(() => setIsAdded(false), 800);
     }
     setShowQtyModal(false);
+    if (goToCart) {
+      router.push("/cart");
+    }
   };
 
   const handleOpenDetail = () => {
@@ -676,7 +702,7 @@ export default function ProductCard({
                 <FiAlertTriangle className="w-8 h-8 text-white animate-bounce" />
               </div>
               <h3 className="text-base sm:text-lg font-extrabold text-white tracking-wide">
-                Barang Wes Nang Keranjang!
+                Barang Sudah Ada Di Keranjang!
               </h3>
             </div>
 
@@ -732,9 +758,10 @@ export default function ProductCard({
         </div>
       )}
 
+      {/* POPUP BOTTOM-SHEET ATUR JUMLAH & VARIAN/RASA ALA E-COMMERCE */}
       {showQtyModal && (
         <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center z-50 p-0 sm:p-4"
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -742,87 +769,187 @@ export default function ProductCard({
           }}
         >
           <form
-            onSubmit={handleConfirmAddToCart}
+            onSubmit={(e) => handleConfirmAddToCart(e, false)}
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl w-full max-w-xs p-5 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150"
+            className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col animate-in fade-in slide-in-from-bottom-4 duration-150"
           >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h4 className="font-bold text-gray-800 text-sm leading-snug line-clamp-2">
-                  {product.nama}
-                </h4>
-                <p className="text-xs text-blue-600 font-semibold mt-1">
-                  Rp {price.toLocaleString("id-ID")} / {product.satuan || "DUS"}
-                </p>
+            {/* Handle bar atas */}
+            <div className="pt-2.5 pb-1 flex justify-center sm:hidden">
+              <div className="w-10 h-1 rounded-full bg-slate-300" />
+            </div>
+
+            <div className="px-4 pt-2 pb-4 sm:p-5 space-y-4 overflow-y-auto">
+              {/* Info Produk + Thumbnail Gambar */}
+              <div className="flex items-start gap-3">
+                <div
+                  ref={modalImgRef}
+                  className="w-20 h-20 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center"
+                >
+                  {imageSrc ? (
+                    <img
+                      src={imageSrc}
+                      alt={product.nama}
+                      onError={(e) => {
+                        const target = e.currentTarget;
+                        if (target.src.includes("/uploads/")) {
+                          target.src = target.src.replace(
+                            "/uploads/",
+                            "/images/"
+                          );
+                        }
+                      }}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <FiShoppingCart className="w-6 h-6 text-slate-400" />
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1 pr-1">
+                  <h4 className="font-bold text-slate-800 text-xs sm:text-sm leading-snug line-clamp-2">
+                    {product.nama}
+                  </h4>
+                  <p className="text-base sm:text-lg font-extrabold text-orange-600 font-mono mt-1">
+                    Rp {price.toLocaleString("id-ID")}
+                  </p>
+                  <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                    <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
+                      Satuan: {product.satuan || "DUS"}
+                    </span>
+                    {product.kd && (
+                      <span className="text-[10px] font-mono text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+                        KD: {product.kd}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowQtyModal(false)}
+                  className="text-slate-400 hover:text-slate-600 p-1.5 rounded-full hover:bg-slate-100 shrink-0 transition"
+                  title="Tutup"
+                >
+                  <FiX className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowQtyModal(false)}
-                className="text-gray-400 hover:text-gray-600 p-1 rounded-lg shrink-0"
-              >
-                <FiX className="w-4 h-4" />
-              </button>
-            </div>
 
-            <div className="flex items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() =>
-                  setQtyInput((prev) =>
-                    String(Math.max(1, (parseInt(prev, 10) || 1) - 1))
-                  )
-                }
-                className="w-10 h-10 rounded-xl border border-gray-300 bg-gray-50 hover:bg-gray-100 text-lg font-bold text-gray-700 active:scale-95 transition"
-              >
-                -
-              </button>
+              <div className="border-t border-slate-100 pt-3.5 space-y-3">
+                {/* Input Varian / Rasa (Opsional) */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-slate-800">
+                    Varian / Rasa{" "}
+                    <span className="text-slate-400 font-normal">
+                      (Opsional)
+                    </span>
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    enterKeyHint="done"
+                    value={rasaInput}
+                    onChange={(e) => setRasaInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    placeholder="Ketik varian / rasa jika ada (cth: Coklat, Keju)..."
+                    className="w-full px-3 py-2 text-xs sm:text-sm text-slate-800 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-orange-500 focus:outline-none"
+                  />
+                </div>
 
-              <input
-                type="number"
-                min={1}
-                inputMode="numeric"
-                autoFocus
-                value={qtyInput}
-                onChange={(e) => setQtyInput(e.target.value)}
-                onFocus={(e) => e.target.select()}
-                className="w-20 h-10 rounded-xl border border-gray-300 text-center text-base font-bold text-gray-800 focus:border-blue-500 focus:outline-none"
-              />
+                {/* Baris Atur Jumlah */}
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-bold text-slate-800 text-xs sm:text-sm">
+                    Atur Jumlah
+                  </span>
 
-              <button
-                type="button"
-                onClick={() =>
-                  setQtyInput((prev) =>
-                    String((parseInt(prev, 10) || 0) + 1)
-                  )
-                }
-                className="w-10 h-10 rounded-xl border border-gray-300 bg-gray-50 hover:bg-gray-100 text-lg font-bold text-gray-700 active:scale-95 transition"
-              >
-                +
-              </button>
-            </div>
+                  <div className="inline-flex items-center border border-slate-300 rounded-xl overflow-hidden bg-white shadow-xs">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQtyInput((prev) =>
+                          String(Math.max(1, (parseInt(prev, 10) || 1) - 1))
+                        )
+                      }
+                      className="w-10 h-10 bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center active:scale-95 transition"
+                      aria-label="Kurangi jumlah"
+                    >
+                      <FiMinus className="w-4 h-4" />
+                    </button>
 
-            <div className="bg-blue-50 rounded-xl px-3 py-2 flex items-center justify-between text-xs">
-              <span className="text-gray-600">Subtotal:</span>
-              <span className="font-extrabold text-blue-700 font-mono">
-                Rp {(price * parsedPreviewQty).toLocaleString("id-ID")}
-              </span>
-            </div>
+                    <input
+                      ref={qtyFieldRef}
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      enterKeyHint="done"
+                      maxLength={4}
+                      value={qtyInput}
+                      onFocus={(e) => e.target.select()}
+                      onBlur={() => {
+                        const n = parseInt(qtyInput, 10);
+                        setQtyInput(String(!n || n < 1 ? 1 : n));
+                      }}
+                      onChange={(e) => {
+                        const cleaned = e.target.value.replace(/\D/g, "");
+                        setQtyInput(cleaned);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          qtyFieldRef.current?.blur();
+                        }
+                      }}
+                      className="w-16 h-10 text-center text-sm sm:text-base font-extrabold font-mono text-slate-900 bg-white focus:bg-orange-50/40 focus:outline-none border-x border-slate-200"
+                    />
 
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setShowQtyModal(false)}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs active:scale-95 transition"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition"
-              >
-                <FiShoppingCart className="w-3.5 h-3.5" />
-                <span>Masukkan</span>
-              </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQtyInput((prev) =>
+                          String((parseInt(prev, 10) || 0) + 1)
+                        )
+                      }
+                      className="w-10 h-10 bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center active:scale-95 transition"
+                      aria-label="Tambah jumlah"
+                    >
+                      <FiPlus className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Subtotal */}
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl px-3.5 py-2.5 flex items-center justify-between text-xs">
+                  <span className="text-slate-600 font-semibold">
+                    Subtotal ({parsedPreviewQty} {product.satuan || "DUS"}):
+                  </span>
+                  <span className="font-extrabold text-blue-700 font-mono text-sm">
+                    Rp {(price * parsedPreviewQty).toLocaleString("id-ID")}
+                  </span>
+                </div>
+              </div>
+
+              {/* Tombol Aksi */}
+              <div className="flex items-center gap-2.5 pt-1 pb-2 sm:pb-0">
+                <button
+                  type="button"
+                  onClick={(e) => handleConfirmAddToCart(e, true)}
+                  className="flex-1 py-3 px-4 rounded-xl border-2 border-orange-500 text-orange-600 hover:bg-orange-50 font-bold text-xs sm:text-sm active:scale-95 transition"
+                >
+                  Beli Sekarang
+                </button>
+                <button
+                  type="submit"
+                  className="py-3 px-5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition shrink-0"
+                >
+                  <FiPlus className="w-4 h-4" />
+                  <FiShoppingCart className="w-4 h-4" />
+                  <span>Keranjang</span>
+                </button>
+              </div>
             </div>
           </form>
         </div>

@@ -64,6 +64,7 @@ function normalizeRole(u: any): string {
 
 function getJenisOrderByRole(role: string): string {
   if (role === "kasir") return "KASIR";
+  if (role === "karyawan") return "KARYAWAN";
   if (role === "admin" || role === "pengurus") return "ADMIN";
   if (role === "customer") return "CUSTOMER";
   return "ADMIN";
@@ -107,6 +108,28 @@ function extractKdTran(res: any): string | number | null {
   return null;
 }
 
+function getProductImageUrl(prod: any, apiUrl: string): string {
+  const raw = String(
+    prod?.gambar_url ||
+      prod?.image_url ||
+      prod?.url_gambar ||
+      prod?.gambar ||
+      prod?.image ||
+      prod?.foto ||
+      prod?.photo ||
+      prod?.img ||
+      ""
+  ).trim();
+
+  if (!raw || raw === "-" || raw === "null" || raw === "0") return "";
+  if (/^(https?:\/\/|data:)/i.test(raw)) return raw;
+
+  const origin = apiUrl.replace(/\/api\/?$/i, "");
+  if (raw.startsWith("/")) return `${origin}${raw}`;
+  if (raw.includes("/")) return `${origin}/${raw}`;
+  return `${origin}/uploads/${raw}`;
+}
+
 export default function OrderKasirPage() {
   const router = useRouter();
 
@@ -121,7 +144,7 @@ export default function OrderKasirPage() {
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [items, setItems] = useState<KasirPOItem[]>([]);
 
-  // Pilihan Pelanggan / Anggota (khusus kasir wajib, admin/pengurus opsional)
+  // Pilihan Pelanggan / Anggota (khusus kasir & karyawan wajib, admin/pengurus opsional)
   const [customerList, setCustomerList] = useState<SelectedCustomer[]>([]);
   const [loadingCustomers, setLoadingCustomers] = useState(false);
   const [customerError, setCustomerError] = useState<string | null>(null);
@@ -169,10 +192,13 @@ export default function OrderKasirPage() {
   const apiUrl = rawApiUrl.replace(/\/$/, "");
 
   const canSelectCustomer =
-    userRole === "kasir" || userRole === "admin" || userRole === "pengurus";
-  const mustSelectCustomer = userRole === "kasir";
+    userRole === "kasir" ||
+    userRole === "karyawan" ||
+    userRole === "admin" ||
+    userRole === "pengurus";
+  const mustSelectCustomer = userRole === "kasir" || userRole === "karyawan";
 
-const fetchCustomerList = async (tokenOverride?: string) => {
+  const fetchCustomerList = async (tokenOverride?: string) => {
     const token =
       tokenOverride ||
       localStorage.getItem("token") ||
@@ -259,7 +285,7 @@ const fetchCustomerList = async (tokenOverride?: string) => {
     }
   };
 
-  // Cek role, muat draft tersimpan, daftar pelanggan (jika kasir/admin/pengurus), & WA admin
+  // Cek role, muat draft tersimpan, daftar pelanggan (jika kasir/karyawan/admin/pengurus), & WA admin
   useEffect(() => {
     const token =
       localStorage.getItem("token") || localStorage.getItem("auth_token");
@@ -276,11 +302,6 @@ const fetchCustomerList = async (tokenOverride?: string) => {
       if (savedUserStr) {
         const u = JSON.parse(savedUserStr);
         localRole = normalizeRole(u);
-
-        if (localRole === "karyawan") {
-          router.replace("/opname");
-          return;
-        }
 
         setUserRole(localRole);
         setStaffInfo({
@@ -300,6 +321,7 @@ const fetchCustomerList = async (tokenOverride?: string) => {
 
     if (
       localRole === "kasir" ||
+      localRole === "karyawan" ||
       localRole === "admin" ||
       localRole === "pengurus"
     ) {
@@ -324,11 +346,6 @@ const fetchCustomerList = async (tokenOverride?: string) => {
         if (!me || typeof me !== "object") return;
 
         const serverRole = normalizeRole(me);
-        if (serverRole === "karyawan") {
-          setIsAuthorized(false);
-          router.replace("/opname");
-          return;
-        }
 
         setUserRole(serverRole);
         const localKdCus =
@@ -344,6 +361,7 @@ const fetchCustomerList = async (tokenOverride?: string) => {
 
         if (
           (serverRole === "kasir" ||
+            serverRole === "karyawan" ||
             serverRole === "admin" ||
             serverRole === "pengurus") &&
           customerList.length === 0
@@ -583,7 +601,7 @@ const fetchCustomerList = async (tokenOverride?: string) => {
     setIsCustomerModalOpen(false);
     setCustomerSearch("");
     setErrorMsg(null);
-    showToast(`Pelanggan: ${cust.nama}`);
+    showToast(`Kpd Yth. ${cust.nama}`);
     focusSearchBox();
   };
 
@@ -1027,7 +1045,7 @@ const fetchCustomerList = async (tokenOverride?: string) => {
     setErrorMsg(null);
 
     if (mustSelectCustomer && !selectedCustomer) {
-      setErrorMsg("Kasir wajib memilih pelanggan / anggota terlebih dahulu.");
+      setErrorMsg("Wajib memilih pelanggan / anggota terlebih dahulu.");
       setIsCustomerModalOpen(true);
       return;
     }
@@ -1257,22 +1275,24 @@ const fetchCustomerList = async (tokenOverride?: string) => {
               <p className="text-[10px] text-slate-300 truncate">
                 {canSelectCustomer
                   ? selectedCustomer
-                    ? `Order untuk: ${selectedCustomer.nama} (${selectedCustomer.kd_cus}) • Kasir: ${staffInfo.nama}`
-                    : `Kasir: ${staffInfo.nama} (${staffInfo.kd_cus || "-"})`
-                  : `${staffInfo.nama} (${staffInfo.kd_cus || "-"})`}
+                    ? `Kpd Yth. ${selectedCustomer.nama} • Kasir: ${staffInfo.nama}`
+                    : `Kasir: ${staffInfo.nama}`
+                  : staffInfo.nama}
               </p>
             </div>
           </div>
 
-          <Link
-            href="/cart"
-            className="inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-xl text-[11px] font-semibold border border-slate-700 shrink-0"
-          >
-            <FiArrowLeft className="w-3.5 h-3.5" /> Keranjang Biasa
-          </Link>
+          {userRole !== "karyawan" && (
+            <Link
+              href="/cart"
+              className="inline-flex items-center gap-1 bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-xl text-[11px] font-semibold border border-slate-700 shrink-0"
+            >
+              <FiArrowLeft className="w-3.5 h-3.5" /> Keranjang Biasa
+            </Link>
+          )}
         </div>
 
-        {/* PILIH PELANGGAN / ANGGOTA (Hanya tampil untuk kasir, admin, pengurus; tersembunyi untuk customer) */}
+        {/* PILIH PELANGGAN / ANGGOTA (Hanya tampil untuk kasir, karyawan, admin, pengurus; tersembunyi untuk customer) */}
         {canSelectCustomer && (
           <div
             className={`rounded-2xl border p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-xs ${
@@ -1300,18 +1320,13 @@ const fetchCustomerList = async (tokenOverride?: string) => {
                 </p>
                 {selectedCustomer ? (
                   <p className="font-bold text-slate-800 text-xs sm:text-sm truncate">
-                    {selectedCustomer.nama}{" "}
-                    <span className="font-mono text-teal-700">
-                      ({selectedCustomer.kd_cus})
-                    </span>
+                    Kpd Yth. {selectedCustomer.nama}
                   </p>
                 ) : (
                   <p className="text-xs font-semibold text-amber-800">
                     {mustSelectCustomer
                       ? "Belum memilih pelanggan. Klik tombol di samping untuk memilih."
-                      : `Default akun sendiri: ${staffInfo.nama} (${
-                          staffInfo.kd_cus || "-"
-                        })`}
+                      : `Default akun sendiri: Kpd Yth. ${staffInfo.nama}`}
                   </p>
                 )}
               </div>
@@ -1438,7 +1453,7 @@ const fetchCustomerList = async (tokenOverride?: string) => {
           )}
         </div>
 
-        {/* MODAL POPUP PILIH PELANGGAN / ANGGOTA */}
+        {/* MODAL POPUP PILIH PELANGGAN / ANGGOTA (HANYA NAMA TOKO) */}
         {isCustomerModalOpen && (
           <div
             onClick={() => setIsCustomerModalOpen(false)}
@@ -1484,7 +1499,7 @@ const fetchCustomerList = async (tokenOverride?: string) => {
                       setCustomerHighlightIdx(0);
                     }}
                     onKeyDown={handleCustomerKeyDown}
-                    placeholder="Cari nama anggota, kode cus, atau alamat..."
+                    placeholder="Cari nama toko / pelanggan..."
                     className="w-full pl-9 pr-9 py-2 bg-white border-2 border-teal-500 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
                   />
                   {customerSearch && (
@@ -1543,37 +1558,27 @@ const fetchCustomerList = async (tokenOverride?: string) => {
                     const isSelected = selectedCustomer?.kd_cus === cust.kd_cus;
                     return (
                       <button
-                        key={cust.kd_cus}
+                        key={`${cust.kd_cus}-${idx}`}
                         ref={(el) => {
                           customerResultRefs.current[idx] = el;
                         }}
                         type="button"
                         onMouseEnter={() => setCustomerHighlightIdx(idx)}
                         onClick={() => selectCustomer(cust)}
-                        className={`w-full text-left px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 transition ${
+                        className={`w-full text-left px-3.5 py-3 rounded-xl border flex items-center justify-between gap-3 transition ${
                           isHighlighted
                             ? "bg-teal-50/80 border-teal-500 ring-1 ring-teal-500"
                             : "bg-white border-slate-200 hover:bg-slate-50"
                         }`}
                       >
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-bold text-teal-700 text-xs">
-                              {cust.kd_cus}
-                            </span>
-                            {isSelected && (
-                              <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 text-[10px] font-bold">
-                                Dipilih
-                              </span>
-                            )}
-                          </div>
+                        <div className="min-w-0 flex items-center gap-2">
                           <p className="font-bold text-slate-800 text-xs sm:text-sm truncate">
                             {cust.nama}
                           </p>
-                          {cust.alamat && (
-                            <p className="text-[11px] text-slate-500 truncate">
-                              {cust.alamat}
-                            </p>
+                          {isSelected && (
+                            <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 text-[10px] font-bold shrink-0">
+                              Dipilih
+                            </span>
                           )}
                         </div>
                         <span className="text-[11px] font-bold text-teal-700 shrink-0">
@@ -1737,6 +1742,8 @@ const fetchCustomerList = async (tokenOverride?: string) => {
                     const harga = parsePrice(
                       prod.h_anggota || prod.price || prod.hpp
                     );
+                    const imgUrl = getProductImageUrl(prod, apiUrl);
+
                     return (
                       <button
                         key={prod.kd_br}
@@ -1752,21 +1759,46 @@ const fetchCustomerList = async (tokenOverride?: string) => {
                             : "bg-white border-slate-200 hover:bg-slate-50"
                         }`}
                       >
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-mono font-bold text-teal-700 text-xs">
-                              {prod.kd_br}
-                            </span>
-                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px]">
-                              Barcode:{" "}
-                              {prod.barcode && prod.barcode !== "0"
-                                ? prod.barcode
-                                : "-"}
-                            </span>
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div className="w-12 h-12 rounded-xl bg-white border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
+                            {imgUrl ? (
+                              <img
+                                src={imgUrl}
+                                alt={prod.nama || "Produk"}
+                                loading="lazy"
+                                onError={(e) => {
+                                  e.currentTarget.style.display = "none";
+                                  const fallback = e.currentTarget
+                                    .nextElementSibling as HTMLElement | null;
+                                  if (fallback) fallback.style.display = "flex";
+                                }}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : null}
+                            <div
+                              style={{ display: imgUrl ? "none" : "flex" }}
+                              className="w-full h-full items-center justify-center text-slate-400 bg-slate-50"
+                            >
+                              <FiShoppingBag className="w-5 h-5" />
+                            </div>
                           </div>
-                          <p className="font-bold text-slate-800 text-xs sm:text-sm truncate">
-                            {prod.nama}
-                          </p>
+
+                          <div className="min-w-0 space-y-1 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-mono font-bold text-teal-700 text-xs">
+                                {prod.kd_br}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px]">
+                                Barcode:{" "}
+                                {prod.barcode && prod.barcode !== "0"
+                                  ? prod.barcode
+                                  : "-"}
+                              </span>
+                            </div>
+                            <p className="font-bold text-slate-800 text-xs sm:text-sm truncate">
+                              {prod.nama}
+                            </p>
+                          </div>
                         </div>
 
                         <div className="text-right shrink-0 space-y-0.5">

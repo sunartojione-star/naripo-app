@@ -110,6 +110,7 @@ export default function CartPage() {
   const items = useCartStore((state: any) => state.items) || [];
   const removeFromCart = useCartStore((state: any) => state.removeFromCart);
   const updateQuantity = useCartStore((state: any) => state.updateQuantity);
+  const updateVariant = useCartStore((state: any) => state.updateVariant);
   const clearCart = useCartStore((state: any) => state.clearCart);
 
   const rawApiUrl =
@@ -182,9 +183,14 @@ export default function CartPage() {
       items.forEach((item: any, idx: number) => {
         const product = item.product || item;
         const key = String(product.kd_br || product.kd || product.id || idx);
-        const existingRasa = item.rasa || product.rasa || "";
-        if (next[key] === undefined && existingRasa && existingRasa !== "-") {
-          next[key] = String(existingRasa);
+        const rawVariant =
+          item.rasa ||
+          (item.variant && item.variant !== "-" ? item.variant : "") ||
+          product.rasa ||
+          "";
+        const existingRasa = String(rawVariant).trim();
+        if (next[key] === undefined && existingRasa) {
+          next[key] = existingRasa;
           changed = true;
         }
       });
@@ -218,11 +224,19 @@ export default function CartPage() {
   const getItemRasa = (item: any, idx: number): string => {
     const product = item.product || item;
     const key = String(product.kd_br || product.kd || product.id || idx);
-    return rasaMap[key] ?? (item.rasa || product.rasa || "");
+    const fallback =
+      item.rasa ||
+      (item.variant && item.variant !== "-" ? item.variant : "") ||
+      product.rasa ||
+      "";
+    return rasaMap[key] !== undefined ? rasaMap[key] : String(fallback);
   };
 
-  const handleRasaChange = (itemKey: string, value: string) => {
+  const handleRasaChange = (itemKey: string, value: string, itemId?: any) => {
     setRasaMap((prev) => ({ ...prev, [itemKey]: value }));
+    if (updateVariant && itemId !== undefined) {
+      updateVariant(itemId, value);
+    }
   };
 
   const handleOpenEditModal = (item: any, index: number) => {
@@ -567,7 +581,7 @@ export default function CartPage() {
                             type="text"
                             maxLength={60}
                             value={rasaVal}
-                            onChange={(e) => handleRasaChange(itemKey, e.target.value)}
+                            onChange={(e) => handleRasaChange(itemKey, e.target.value, itemId)}
                             placeholder="Varian / rasa..."
                             className="w-full px-2 py-1 text-[11px] font-normal text-slate-800 bg-slate-50 border border-slate-300 rounded-md focus:bg-white focus:border-blue-500 focus:outline-none"
                           />
@@ -760,10 +774,10 @@ export default function CartPage() {
                     }
                     onChange={(e) => {
                       const product = selectedItem.product || selectedItem;
-                      const itemKey = String(
-                        product.kd_br || product.kd || product.id || selectedIdx
-                      );
-                      handleRasaChange(itemKey, e.target.value);
+                      const itemId =
+                        product.kd_br || product.kd || product.id || selectedIdx;
+                      const itemKey = String(itemId);
+                      handleRasaChange(itemKey, e.target.value, itemId);
                     }}
                     placeholder="Contoh: Tomat, Pedas, Original..."
                     className="w-full px-3 py-2 text-xs text-slate-800 bg-white border border-slate-300 rounded-xl focus:border-blue-500 focus:outline-none"

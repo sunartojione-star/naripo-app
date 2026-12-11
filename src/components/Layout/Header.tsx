@@ -23,6 +23,7 @@ import {
   FiTruck,
   FiPackage,
   FiClipboard,
+  FiMaximize,
 } from "react-icons/fi";
 import { useCartStoreBS } from "@/store/cartStoreBS";
 import { useCartStore } from "@/store/cartStore";
@@ -149,10 +150,12 @@ export default function Header() {
         setIsKaryawan(checkIsKaryawan);
 
         // Proteksi route khusus karyawan: hanya boleh akses /opname, /userprofile, atau /login
-        if (
+      if (
           checkIsKaryawan &&
           pathname &&
+          pathname !== "/" &&
           !pathname.startsWith("/opname") &&
+          !pathname.startsWith("/order-kasir") &&
           !pathname.startsWith("/userprofile") &&
           !pathname.startsWith("/login")
         ) {
@@ -231,7 +234,7 @@ export default function Header() {
     }
   };
 
-  const navItems = isKaryawan
+const navItems = isKaryawan
     ? [
         {
           label: "Opname",
@@ -239,6 +242,13 @@ export default function Header() {
           href: "/opname",
           icon: FiClipboard,
           active: pathname.startsWith("/opname"),
+        },
+        {
+          label: "Order Kasir",
+          fullLabel: "Order Kasir (PO)",
+          href: "/order-kasir",
+          icon: FiMaximize,
+          active: pathname.startsWith("/order-kasir"),
         },
       ]
     : [
