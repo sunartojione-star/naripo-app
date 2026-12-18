@@ -1,5 +1,5 @@
 /** @type {import('next').NextConfig} */
-const backendUrl = process.env.BACKEND_URL || "https://naripo-pdaren.duckdns.org";
+const backendUrl = process.env.BACKEND_URL || "http://191.101.190.235:8000";
 
 const nextConfig = {
   reactStrictMode: true,

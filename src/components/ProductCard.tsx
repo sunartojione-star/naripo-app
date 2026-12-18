@@ -120,6 +120,7 @@ export default function ProductCard({
   const rawApiUrl =
     process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api";
   const apiUrl = rawApiUrl.replace(/\/$/, "");
+  const apiBase = apiUrl.replace(/\/api\/?$/, "");
 
   useEffect(() => {
     try {
@@ -161,15 +162,13 @@ export default function ProductCard({
   const getSafeImageSrc = (img: string | null | undefined) => {
     if (!img) return null;
     if (img.startsWith("data:") || img.startsWith("blob:")) return img;
-    if (img.includes("/uploads/")) {
-      const fileName = img.split("/uploads/").pop();
-      return `/uploads/${fileName}`;
+    if (img.startsWith("http://") || img.startsWith("https://")) {
+      return img;
     }
-    if (img.includes("/images/")) {
-      const fileName = img.split("/images/").pop();
-      return `/images/${fileName}`;
+    if (img.startsWith("/")) {
+      return `${apiBase}${img}`;
     }
-    return `/uploads/${img}`;
+    return `${apiBase}/uploads/${img}`;
   };
 
   const imageSrc = getSafeImageSrc(currentGambar);
@@ -564,11 +563,11 @@ export default function ProductCard({
               <img
                 src={imageSrc}
                 alt={product.nama}
-                loading="lazy"
                 decoding="async"
                 onError={(e) => {
                   const target = e.currentTarget;
-                  if (target.src.includes("/uploads/")) {
+                  if (target.src.includes("/uploads/") && !target.dataset.retried) {
+                    target.dataset.retried = "1";
                     target.src = target.src.replace("/uploads/", "/images/");
                   }
                 }}
@@ -791,7 +790,8 @@ export default function ProductCard({
                       alt={product.nama}
                       onError={(e) => {
                         const target = e.currentTarget;
-                        if (target.src.includes("/uploads/")) {
+                        if (target.src.includes("/uploads/") && !target.dataset.retried) {
+                          target.dataset.retried = "1";
                           target.src = target.src.replace(
                             "/uploads/",
                             "/images/"

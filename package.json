@@ -10,6 +10,9 @@
     "export": "next export"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
     "axios": "^1.6.0",
     "chart.js": "^4.6.1",
     "html5-qrcode": "^2.3.8",

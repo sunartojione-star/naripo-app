@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Niaga Bekasi</string>
+    <string name="title_activity_main">Niaga Bekasi</string>
+    <string name="package_name">com.naripo.bekasi</string>
+    <string name="custom_url_scheme">com.naripo.bekasi</string>
+</resources>
