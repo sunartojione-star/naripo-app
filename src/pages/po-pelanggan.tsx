@@ -134,10 +134,9 @@ export default function PoPelangganPage() {
   const [orders, setOrders] = useState<PoNoteItem[]>([]);
   const [customerMap, setCustomerMap] = useState<Record<string, string>>({});
 
-  const [startDate, setStartDate] = useState<string>(() => {
-    const now = new Date();
-    return formatLocalYMD(new Date(now.getFullYear(), now.getMonth(), 1));
-  });
+  const [startDate, setStartDate] = useState<string>(() =>
+    formatLocalYMD(new Date())
+  );
   const [endDate, setEndDate] = useState<string>(() =>
     formatLocalYMD(new Date())
   );
