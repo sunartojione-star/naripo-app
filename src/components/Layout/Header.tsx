@@ -35,12 +35,14 @@ export interface BranchBrand {
 
 export function detectBranchBrand(hostname: string = ""): BranchBrand {
   const apiUrl = (process.env.NEXT_PUBLIC_API_URL || "").toLowerCase();
+  const appName = (process.env.NEXT_PUBLIC_APP_NAME || "").toLowerCase();
   const host = hostname.toLowerCase();
-  const combined = `${host} ${apiUrl}`;
+  const combined = `${host} ${apiUrl} ${appName}`;
 
   if (
     combined.includes("pdaren") ||
     combined.includes("pd-aren") ||
+    combined.includes("pd aren") ||
     combined.includes("103.125.42.217")
   ) {
     return {
@@ -79,7 +81,7 @@ export function detectBranchBrand(hostname: string = ""): BranchBrand {
 
   return {
     logo: "/Logo_Niaga192X192.png",
-    subtitle: "",
+    subtitle: process.env.NEXT_PUBLIC_APP_NAME || "",
   };
 }
 
@@ -149,8 +151,8 @@ export default function Header() {
         setIsAdmin(checkIsAdmin);
         setIsKaryawan(checkIsKaryawan);
 
-        // Proteksi route khusus karyawan: hanya boleh akses /opname, /userprofile, atau /login
-      if (
+        // Proteksi route khusus karyawan: hanya boleh akses /, /opname, /order-kasir, /userprofile, atau /login
+        if (
           checkIsKaryawan &&
           pathname &&
           pathname !== "/" &&
@@ -205,8 +207,7 @@ export default function Header() {
   const avatarSrc = getSafeAvatarUrl(userFoto);
 
   const handleLogout = async () => {
-    const rawApiUrl =
-      process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api";
+    const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "/api";
     const apiUrl = rawApiUrl.replace(/\/$/, "");
     const token = localStorage.getItem("token");
 
@@ -234,7 +235,7 @@ export default function Header() {
     }
   };
 
-const navItems = isKaryawan
+  const navItems = isKaryawan
     ? [
         {
           label: "Opname",

@@ -52,20 +52,21 @@ export default function ProductDetailModal({
   );
   const totalCartCount = Array.isArray(cartItems) ? cartItems.length : 0;
 
-  const rawApiUrl =
-    process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api";
+  const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "/api";
   const apiUrl = rawApiUrl.replace(/\/$/, "");
-  const baseUrl = apiUrl.replace(/\/api$/, "");
 
   const getImageUrl = (gambar: string | null) => {
     if (!gambar) return null;
+    if (gambar.includes("/uploads/")) {
+      return `/uploads/${gambar.split("/uploads/").pop()}`;
+    }
+    if (gambar.includes("/images/")) {
+      return `/images/${gambar.split("/images/").pop()}`;
+    }
     if (gambar.startsWith("http://") || gambar.startsWith("https://")) {
       return gambar;
     }
-    if (gambar.startsWith("/")) {
-      return `${baseUrl}${gambar}`;
-    }
-    return `${baseUrl}/uploads/${gambar}`;
+    return `/uploads/${gambar.replace(/^\/+/, "")}`;
   };
 
   // Reset qty, prefill varian jika sudah ada di keranjang, & scroll ke atas saat produk berubah
@@ -399,6 +400,9 @@ export default function ProductDetailModal({
                             loading="lazy"
                             decoding="async"
                             className="w-full h-full object-contain"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).style.display = "none";
+                            }}
                           />
                         ) : (
                           <FiPackage className="w-6 h-6 text-gray-300" />

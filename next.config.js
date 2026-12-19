@@ -9,6 +9,14 @@ const nextConfig = {
   async rewrites() {
     return [
       {
+        source: "/api-backend/uploads/:path*",
+        destination: `${backendUrl}/uploads/:path*`,
+      },
+      {
+        source: "/api-backend/images/:path*",
+        destination: `${backendUrl}/images/:path*`,
+      },
+      {
         source: "/api-backend/:path*",
         destination: `${backendUrl}/api/:path*`,
       },

@@ -108,26 +108,148 @@ function extractKdTran(res: any): string | number | null {
   return null;
 }
 
-function getProductImageUrl(prod: any, apiUrl: string): string {
-  const raw = String(
-    prod?.gambar_url ||
-      prod?.image_url ||
-      prod?.url_gambar ||
-      prod?.gambar ||
-      prod?.image ||
-      prod?.foto ||
-      prod?.photo ||
-      prod?.img ||
-      ""
-  ).trim();
+function parseStock(prod: any): number | null {
+  const raw =
+    prod?.stok_akhir ??
+    prod?.STOK_AKHIR ??
+    prod?.stok ??
+    prod?.STOK ??
+    prod?.stock;
 
-  if (!raw || raw === "-" || raw === "null" || raw === "0") return "";
-  if (/^(https?:\/\/|data:)/i.test(raw)) return raw;
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return null;
+  }
+  const num = Number(String(raw).replace(/,/g, ""));
+  return Number.isFinite(num) ? num : null;
+}
 
-  const origin = apiUrl.replace(/\/api\/?$/i, "");
-  if (raw.startsWith("/")) return `${origin}${raw}`;
-  if (raw.includes("/")) return `${origin}/${raw}`;
-  return `${origin}/uploads/${raw}`;
+function getProductImageCandidates(prod: any, apiUrl: string): string[] {
+  const candidateKeys = [
+    "gambar_url",
+    "GAMBAR_URL",
+    "image_url",
+    "IMAGE_URL",
+    "url_gambar",
+    "URL_GAMBAR",
+    "gambar",
+    "GAMBAR",
+    "gambar_barang",
+    "GAMBAR_BARANG",
+    "gambar_br",
+    "GAMBAR_BR",
+    "foto",
+    "FOTO",
+    "foto_barang",
+    "FOTO_BARANG",
+    "foto_produk",
+    "FOTO_PRODUK",
+    "image",
+    "IMAGE",
+    "photo",
+    "PHOTO",
+    "img",
+    "IMG",
+    "thumbnail",
+    "THUMBNAIL",
+    "path_gambar",
+    "PATH_GAMBAR",
+    "file_gambar",
+    "FILE_GAMBAR",
+  ];
+
+  let raw = "";
+  for (const key of candidateKeys) {
+    const val = prod?.[key];
+    if (val !== undefined && val !== null) {
+      const str = String(val).trim();
+      if (str && str !== "-" && str.toLowerCase() !== "null" && str !== "0") {
+        raw = str;
+        break;
+      }
+    }
+  }
+
+  if (!raw) return [];
+  if (/^data:image\//i.test(raw)) return [raw];
+
+  // Potong akhiran /api maupun /api-backend agar path gambar tidak salah
+  const origin = apiUrl
+    .replace(/\/api(?:-backend)?\/?$/i, "")
+    .replace(/\/$/, "");
+  const normalized = raw.replace(/\\/g, "/");
+  const urls: string[] = [];
+
+  if (/^https?:\/\//i.test(normalized)) {
+    urls.push(normalized);
+    // Jika backend mengirim URL localhost/127.0.0.1, arahkan ulang ke origin aktif
+    try {
+      const parsed = new URL(normalized);
+      if (
+        origin &&
+        (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+      ) {
+        urls.push(`${origin}${parsed.pathname}`);
+      }
+    } catch {}
+    return Array.from(new Set(urls));
+  }
+
+  const clean = normalized.replace(/^\/+/, "").replace(/^public\//i, "");
+  const encodedClean = clean
+    .split("/")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+
+  if (clean.includes("/")) {
+    urls.push(`${origin}/${encodedClean}`);
+    urls.push(`${origin}/uploads/${encodedClean}`);
+    urls.push(`${origin}/images/${encodedClean}`);
+    urls.push(`${origin}/storage/${encodedClean}`);
+  } else {
+    const encodedFile = encodeURIComponent(clean);
+    urls.push(`${origin}/uploads/${encodedFile}`);
+    urls.push(`${origin}/images/${encodedFile}`);
+    urls.push(`${origin}/storage/${encodedFile}`);
+    urls.push(`${origin}/uploads/barang/${encodedFile}`);
+    urls.push(`${origin}/images/barang/${encodedFile}`);
+    urls.push(`${origin}/storage/barang/${encodedFile}`);
+  }
+
+  return Array.from(new Set(urls));
+}
+
+function ProductThumb({ prod, apiUrl }: { prod: any; apiUrl: string }) {
+  const candidates = useMemo(
+    () => getProductImageCandidates(prod, apiUrl),
+    [prod, apiUrl]
+  );
+  const [attemptIdx, setAttemptIdx] = useState(0);
+
+  useEffect(() => {
+    setAttemptIdx(0);
+  }, [candidates.join("|")]);
+
+  const activeSrc = candidates[attemptIdx] || "";
+
+  if (!activeSrc) {
+    return (
+      <div className="w-12 h-12 rounded-xl bg-slate-50 border border-slate-200 shrink-0 flex items-center justify-center text-slate-400">
+        <FiShoppingBag className="w-5 h-5" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-12 h-12 rounded-xl bg-white border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
+      <img
+        src={activeSrc}
+        alt={prod?.nama || "Produk"}
+        loading="lazy"
+        onError={() => setAttemptIdx((prev) => prev + 1)}
+        className="w-full h-full object-cover"
+      />
+    </div>
+  );
 }
 
 export default function OrderKasirPage() {
@@ -179,6 +301,7 @@ export default function OrderKasirPage() {
   const customerResultRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const qtyInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const hasLoadedDraft = useRef(false);
+  const hasFetchedCustomersRef = useRef(false);
 
   const [staffInfo, setStaffInfo] = useState({
     nama: "CUSTOMER",
@@ -198,13 +321,15 @@ export default function OrderKasirPage() {
     userRole === "pengurus";
   const mustSelectCustomer = userRole === "kasir" || userRole === "karyawan";
 
-  const fetchCustomerList = async (tokenOverride?: string) => {
+  const fetchCustomerList = async (tokenOverride?: string, force = false) => {
+    if (!force && hasFetchedCustomersRef.current) return;
     const token =
       tokenOverride ||
       localStorage.getItem("token") ||
       localStorage.getItem("auth_token");
     if (!token) return;
 
+    hasFetchedCustomersRef.current = true;
     setLoadingCustomers(true);
     setCustomerError(null);
     try {
@@ -244,6 +369,7 @@ export default function OrderKasirPage() {
       ]);
 
       if (userRows.length === 0 && piutangRows.length === 0) {
+        hasFetchedCustomersRef.current = false;
         throw new Error("Gagal memuat daftar pelanggan.");
       }
 
@@ -279,6 +405,7 @@ export default function OrderKasirPage() {
       mapped.sort((a, b) => a.nama.localeCompare(b.nama, "id"));
       setCustomerList(mapped);
     } catch (err: any) {
+      hasFetchedCustomersRef.current = false;
       setCustomerError(err?.message || "Gagal mengambil daftar pelanggan.");
     } finally {
       setLoadingCustomers(false);
@@ -360,11 +487,10 @@ export default function OrderKasirPage() {
         });
 
         if (
-          (serverRole === "kasir" ||
-            serverRole === "karyawan" ||
-            serverRole === "admin" ||
-            serverRole === "pengurus") &&
-          customerList.length === 0
+          serverRole === "kasir" ||
+          serverRole === "karyawan" ||
+          serverRole === "admin" ||
+          serverRole === "pengurus"
         ) {
           void fetchCustomerList(token);
         }
@@ -1519,7 +1645,7 @@ export default function OrderKasirPage() {
                 <button
                   type="button"
                   disabled={loadingCustomers}
-                  onClick={() => void fetchCustomerList()}
+                  onClick={() => void fetchCustomerList(undefined, true)}
                   title="Muat ulang daftar pelanggan"
                   className="px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs flex items-center gap-1.5 transition shrink-0 disabled:opacity-50"
                 >
@@ -1542,7 +1668,7 @@ export default function OrderKasirPage() {
                     <p>{customerError}</p>
                     <button
                       type="button"
-                      onClick={() => void fetchCustomerList()}
+                      onClick={() => void fetchCustomerList(undefined, true)}
                       className="px-3 py-1.5 rounded-lg bg-red-600 text-white font-bold text-xs"
                     >
                       Coba Lagi
@@ -1742,7 +1868,7 @@ export default function OrderKasirPage() {
                     const harga = parsePrice(
                       prod.h_anggota || prod.price || prod.hpp
                     );
-                    const imgUrl = getProductImageUrl(prod, apiUrl);
+                    const stokAkhir = parseStock(prod);
 
                     return (
                       <button
@@ -1753,61 +1879,50 @@ export default function OrderKasirPage() {
                         type="button"
                         onMouseEnter={() => setHighlightedIndex(idx)}
                         onClick={() => addProductToKasir(prod)}
-                        className={`w-full text-left px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 transition ${
+                        className={`w-full text-left px-3 py-2.5 rounded-xl border flex items-center justify-between gap-2.5 transition ${
                           isHighlighted
                             ? "bg-teal-50/80 border-teal-500 ring-1 ring-teal-500"
                             : "bg-white border-slate-200 hover:bg-slate-50"
                         }`}
                       >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <div className="w-12 h-12 rounded-xl bg-white border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
-                            {imgUrl ? (
-                              <img
-                                src={imgUrl}
-                                alt={prod.nama || "Produk"}
-                                loading="lazy"
-                                onError={(e) => {
-                                  e.currentTarget.style.display = "none";
-                                  const fallback = e.currentTarget
-                                    .nextElementSibling as HTMLElement | null;
-                                  if (fallback) fallback.style.display = "flex";
-                                }}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : null}
-                            <div
-                              style={{ display: imgUrl ? "none" : "flex" }}
-                              className="w-full h-full items-center justify-center text-slate-400 bg-slate-50"
-                            >
-                              <FiShoppingBag className="w-5 h-5" />
-                            </div>
-                          </div>
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <ProductThumb prod={prod} apiUrl={apiUrl} />
 
                           <div className="min-w-0 space-y-1 flex-1">
-                            <div className="flex items-center gap-2 flex-wrap">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="font-mono font-bold text-teal-700 text-xs">
                                 {prod.kd_br}
                               </span>
-                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px]">
-                                Barcode:{" "}
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px] whitespace-nowrap">
                                 {prod.barcode && prod.barcode !== "0"
                                   ? prod.barcode
-                                  : "-"}
+                                  : "No Barcode"}
                               </span>
                             </div>
-                            <p className="font-bold text-slate-800 text-xs sm:text-sm truncate">
+                            <p className="font-bold text-slate-800 text-xs sm:text-sm leading-snug line-clamp-2">
                               {prod.nama}
                             </p>
                           </div>
                         </div>
 
-                        <div className="text-right shrink-0 space-y-0.5">
-                          <p className="text-[10px] text-slate-500">
+                        <div className="text-right shrink-0 space-y-1">
+                          <p className="text-[10px] text-slate-500 leading-none">
                             Sat: {prod.satuan || "DUS"}
                           </p>
-                          <p className="font-mono font-extrabold text-teal-700 text-sm">
+                          <p className="font-mono font-extrabold text-teal-700 text-sm leading-none">
                             {harga.toLocaleString("id-ID")}
                           </p>
+                          {stokAkhir !== null && (
+                            <span
+                              className={`inline-block px-1.5 py-0.5 rounded font-mono font-bold text-[10px] leading-none ${
+                                stokAkhir > 0
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-red-100 text-red-700"
+                              }`}
+                            >
+                              Stok: {stokAkhir.toLocaleString("id-ID")}
+                            </span>
+                          )}
                         </div>
                       </button>
                     );

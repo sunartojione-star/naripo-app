@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import Head from "next/head";
 import Layout from "@/components/Layout";
@@ -104,6 +104,7 @@ const formatCompactAxis = (value: number) => {
 
 export default function LaporanLabaRugiPage() {
   const router = useRouter();
+  const hasFetchedRef = useRef<boolean>(false);
   const [authChecked, setAuthChecked] = useState<boolean>(false);
   const [reports, setReports] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -161,7 +162,10 @@ export default function LaporanLabaRugiPage() {
     }
 
     setAuthChecked(true);
-    fetchLaporan();
+    if (!hasFetchedRef.current) {
+      hasFetchedRef.current = true;
+      fetchLaporan();
+    }
   }, [router]);
 
   useEffect(() => {
@@ -232,11 +236,14 @@ export default function LaporanLabaRugiPage() {
   };
 
   const filteredReports = useMemo(() => {
+    const seen = new Set<string>();
     return reports.filter((item) => {
       const itemDate = String(item.tgl || "").slice(0, 10);
       if (!itemDate) return false;
       if (startDate && itemDate < startDate) return false;
       if (endDate && itemDate > endDate) return false;
+      if (seen.has(itemDate)) return false;
+      seen.add(itemDate);
       return true;
     });
   }, [reports, startDate, endDate]);

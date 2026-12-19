@@ -59,6 +59,7 @@ export default function ProductCard({
   const [showDuplicatePopup, setShowDuplicatePopup] = useState<boolean>(false);
   const [qtyInput, setQtyInput] = useState<string>("1");
   const [rasaInput, setRasaInput] = useState<string>("");
+  const [keyboardOffset, setKeyboardOffset] = useState<number>(0);
 
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
 
@@ -121,6 +122,7 @@ export default function ProductCard({
     process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api";
   const apiUrl = rawApiUrl.replace(/\/$/, "");
   const apiBase = apiUrl.replace(/\/api\/?$/, "");
+  const mediaBase = apiBase.replace(/\/api-backend\/?$/, "");
 
   useEffect(() => {
     try {
@@ -159,16 +161,44 @@ export default function ProductCard({
     };
   }, []);
 
+  useEffect(() => {
+    if (!showQtyModal) {
+      setKeyboardOffset(0);
+      return;
+    }
+
+    const vv = window.visualViewport;
+    if (!vv) return;
+
+    const handleViewportChange = () => {
+      const offset = Math.max(
+        0,
+        Math.round(window.innerHeight - (vv.height + vv.offsetTop))
+      );
+      setKeyboardOffset(offset);
+    };
+
+    handleViewportChange();
+    vv.addEventListener("resize", handleViewportChange);
+    vv.addEventListener("scroll", handleViewportChange);
+
+    return () => {
+      vv.removeEventListener("resize", handleViewportChange);
+      vv.removeEventListener("scroll", handleViewportChange);
+    };
+  }, [showQtyModal]);
+
   const getSafeImageSrc = (img: string | null | undefined) => {
     if (!img) return null;
     if (img.startsWith("data:") || img.startsWith("blob:")) return img;
     if (img.startsWith("http://") || img.startsWith("https://")) {
-      return img;
+      return img.replace("/api-backend/", "/");
     }
-    if (img.startsWith("/")) {
-      return `${apiBase}${img}`;
+    const cleanImg = img.replace(/^\/api-backend\//, "/");
+    if (cleanImg.startsWith("/")) {
+      return `${mediaBase}${cleanImg}`;
     }
-    return `${apiBase}/uploads/${img}`;
+    return `${mediaBase}/uploads/${cleanImg}`;
   };
 
   const imageSrc = getSafeImageSrc(currentGambar);
@@ -563,7 +593,6 @@ export default function ProductCard({
               <img
                 src={imageSrc}
                 alt={product.nama}
-                decoding="async"
                 onError={(e) => {
                   const target = e.currentTarget;
                   if (target.src.includes("/uploads/") && !target.dataset.retried) {
@@ -760,7 +789,11 @@ export default function ProductCard({
       {/* POPUP BOTTOM-SHEET ATUR JUMLAH & VARIAN/RASA ALA E-COMMERCE */}
       {showQtyModal && (
         <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center z-50 p-0 sm:p-4"
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center z-50 p-0 sm:p-4 transition-[padding] duration-150"
+          style={{
+            paddingBottom:
+              keyboardOffset > 0 ? `${keyboardOffset}px` : undefined,
+          }}
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -770,6 +803,12 @@ export default function ProductCard({
           <form
             onSubmit={(e) => handleConfirmAddToCart(e, false)}
             onClick={(e) => e.stopPropagation()}
+            style={{
+              maxHeight:
+                keyboardOffset > 0
+                  ? `calc(100dvh - ${keyboardOffset}px - 12px)`
+                  : undefined,
+            }}
             className="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col animate-in fade-in slide-in-from-bottom-4 duration-150"
           >
             {/* Handle bar atas */}

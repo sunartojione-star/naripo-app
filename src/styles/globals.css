@@ -8,12 +8,6 @@
   box-sizing: border-box;
 }
 
-html,
-body {
-  touch-action: manipulation;
-  -webkit-text-size-adjust: 100%;
-}
-
 body {
   background-color: #F5F5F7;
   color: #1d1d1f;
@@ -36,11 +30,11 @@ img {
   height: auto;
 }
 
-/* Cegah auto-zoom di iPhone saat fokus ke input */
+/* Cegah auto-zoom saat mengetik di iPhone & Android */
 @media screen and (max-width: 768px) {
   input,
-  select,
-  textarea {
+  textarea,
+  select {
     font-size: 16px !important;
   }
 }
