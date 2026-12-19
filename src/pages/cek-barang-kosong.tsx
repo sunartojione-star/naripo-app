@@ -38,6 +38,7 @@ interface BarangKosongRow {
   h_anggota?: number | string | null;
   harga?: number | string | null;
   h_jual?: number | string | null;
+  qty_kosong?: number;
   [key: string]: unknown;
 }
 
@@ -83,6 +84,23 @@ const getYesterdayLocalDate = (): string => {
   return `${year}-${month}-${day}`;
 };
 
+const addDaysLocal = (ymd: string, days: number): string => {
+  const parts = ymd.split("-").map(Number);
+  if (parts.length !== 3) return ymd;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  d.setDate(d.getDate() + days);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const normalizeKey = (val: unknown): string =>
+  String(val || "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toUpperCase();
+
 const formatShortDate = (raw?: string | null): string => {
   const s = String(raw || "").trim();
   if (!s || s.toUpperCase() === "NULL") return "-";
@@ -116,7 +134,7 @@ const getQtyKosong = (row: BarangKosongRow): number => {
     k.toLowerCase().startsWith("qty_kosong")
   );
   if (kosongKey && row[kosongKey] !== null && row[kosongKey] !== undefined) {
-    return toNumber(row[kosongKey]);
+    return Math.max(0, toNumber(row[kosongKey]));
   }
   const po = toNumber(row.total_qty_po);
   const jual = toNumber(row.total_qty_jual);
@@ -147,17 +165,17 @@ const getNilaiKosongRp = (
   row: BarangKosongRow,
   priceMap: Record<string, number>
 ): number => {
-  const explicitTotal = toNumber(
-    row.nilai_kosong ?? row.total_nilai_kosong ?? row.total_rp_kosong ?? 0
-  );
-  if (explicitTotal > 0) return explicitTotal;
-
   const qtyKosong = getQtyKosong(row);
   if (qtyKosong <= 0) return 0;
 
   const kdBr = String(row.kd_br || "").trim();
   const unitPrice = extractProductPrice(row) || (kdBr ? priceMap[kdBr] || 0 : 0);
-  return qtyKosong * unitPrice;
+  if (unitPrice > 0) return qtyKosong * unitPrice;
+
+  const explicitTotal = toNumber(
+    row.nilai_kosong ?? row.total_nilai_kosong ?? row.total_rp_kosong ?? 0
+  );
+  return explicitTotal > 0 ? explicitTotal : 0;
 };
 
 const getStoredToken = (): string | null => {
@@ -218,6 +236,7 @@ export default function CekBarangKosongPage() {
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [hasFetched, setHasFetched] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [reconciledCount, setReconciledCount] = useState<number>(0);
 
   // Cart action state
   const [addingKdBr, setAddingKdBr] = useState<string | null>(null);
@@ -344,7 +363,7 @@ export default function CekBarangKosongPage() {
             : [];
 
         const exact = list.find(
-          (b) => String(b?.kd_br || "").trim() === kdBr
+          (b) => normalizeKey(b?.kd_br) === normalizeKey(kdBr)
         );
 
         if (exact) {
@@ -424,6 +443,144 @@ export default function CekBarangKosongPage() {
     }
   };
 
+  // Validasi silang dengan faktur asli (/faktur-saya & /detail) agar barang yang sudah ada di faktur tidak lolos sebagai kosong
+  const reconcileWithActualInvoices = async (
+    dataRows: BarangKosongRow[],
+    token: string,
+    activeKodeCus: string,
+    tolDays: number
+  ): Promise<{ rows: BarangKosongRow[]; fixedCount: number }> => {
+    if (dataRows.length === 0) return { rows: dataRows, fixedCount: 0 };
+
+    try {
+      const params = new URLSearchParams({
+        page: "1",
+        per_page: "100",
+      });
+      if (tglAwal) params.set("tgl_mulai", tglAwal);
+      if (tglAkhir) params.set("tgl_akhir", addDaysLocal(tglAkhir, tolDays));
+
+      const res = await fetch(`${API_URL}/faktur-saya?${params.toString()}`, {
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (!res.ok) return { rows: dataRows, fixedCount: 0 };
+      const json = await res.json().catch(() => null);
+      const invoices: any[] = Array.isArray(json?.data)
+        ? json.data
+        : Array.isArray(json)
+          ? json
+          : [];
+
+      const matchingInvoices = invoices.filter((inv) => {
+        const invCus = normalizeKey(inv?.kd_cus);
+        return !invCus || invCus === normalizeKey(activeKodeCus);
+      });
+
+      if (matchingInvoices.length === 0) {
+        return { rows: dataRows, fixedCount: 0 };
+      }
+
+      const qtyByKd = new Map<string, number>();
+      const qtyByName = new Map<string, number>();
+      const dateByKd = new Map<string, string>();
+      const dateByName = new Map<string, string>();
+
+      const detailResults = await Promise.all(
+        matchingInvoices.map(async (inv) => {
+          const noJual = String(inv?.no_jual || "").trim();
+          if (!noJual) return { inv, items: [] as any[] };
+          const dRes = await fetch(
+            `${API_URL}/faktur-saya/${encodeURIComponent(noJual)}/detail`,
+            {
+              headers: {
+                Accept: "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+            }
+          );
+          if (!dRes.ok) return { inv, items: [] as any[] };
+          const dJson = await dRes.json().catch(() => null);
+          const items: any[] = Array.isArray(dJson?.items)
+            ? dJson.items
+            : Array.isArray(dJson?.data)
+              ? dJson.data
+              : Array.isArray(dJson)
+                ? dJson
+                : [];
+          return { inv, items };
+        })
+      );
+
+      for (const { inv, items } of detailResults) {
+        const tglJual = String(inv?.tgl_jual || "").trim().slice(0, 10);
+        for (const it of items) {
+          const q = toNumber(it?.qty);
+          if (q <= 0) continue;
+
+          const kdKey = normalizeKey(it?.kd_br);
+          const nameKey = normalizeKey(it?.nama_br);
+
+          if (kdKey) {
+            qtyByKd.set(kdKey, (qtyByKd.get(kdKey) || 0) + q);
+            if (tglJual && !dateByKd.has(kdKey)) dateByKd.set(kdKey, tglJual);
+          }
+          if (nameKey) {
+            qtyByName.set(nameKey, (qtyByName.get(nameKey) || 0) + q);
+            if (tglJual && !dateByName.has(nameKey))
+              dateByName.set(nameKey, tglJual);
+          }
+        }
+      }
+
+      let fixedCount = 0;
+      const reconciled: BarangKosongRow[] = [];
+
+      for (const row of dataRows) {
+        const kdKey = normalizeKey(row.kd_br);
+        const nameKey = normalizeKey(row.nama_brg);
+        const qtyPo = toNumber(row.total_qty_po);
+        const backendJual = toNumber(row.total_qty_jual);
+
+        const actualJualFromKd = kdKey ? qtyByKd.get(kdKey) || 0 : 0;
+        const actualJualFromName = nameKey ? qtyByName.get(nameKey) || 0 : 0;
+        const matchedActual = Math.max(actualJualFromKd, actualJualFromName);
+
+        const finalJual = Math.max(backendJual, matchedActual);
+        const finalKosong = Math.max(0, qtyPo - finalJual);
+
+        if (finalJual > backendJual) {
+          fixedCount += 1;
+        }
+
+        // Jika setelah dicek silang ke faktur asli barang ternyata sudah terpenuhi semua, jangan tampilkan
+        if (finalKosong <= 0) {
+          continue;
+        }
+
+        const matchedDate =
+          (kdKey && dateByKd.get(kdKey)) ||
+          (nameKey && dateByName.get(nameKey)) ||
+          "";
+
+        reconciled.push({
+          ...row,
+          total_qty_jual: finalJual,
+          qty_kosong: finalKosong,
+          tgl_jual_awal: row.tgl_jual_awal || matchedDate || null,
+          tgl_jual_akhir: row.tgl_jual_akhir || matchedDate || null,
+        });
+      }
+
+      return { rows: reconciled, fixedCount };
+    } catch {
+      return { rows: dataRows, fixedCount: 0 };
+    }
+  };
+
   const fetchBarangKosong = async (overrideKodeCus?: string) => {
     if (typeof window === "undefined") return;
     const token = getStoredToken();
@@ -453,8 +610,12 @@ export default function CekBarangKosongPage() {
 
     setLoading(true);
     setErrorMsg("");
+    setReconciledCount(0);
 
     try {
+      const tol = parseInt(hariToleransi || "1", 10);
+      const safeTol = Number.isFinite(tol) && tol >= 0 ? tol : 1;
+
       const params = new URLSearchParams();
       if (tglAwal) params.set("tgl_awal", tglAwal);
       if (tglAkhir) params.set("tgl_akhir", tglAkhir);
@@ -464,11 +625,7 @@ export default function CekBarangKosongPage() {
         params.set("status_po", statusPo.trim());
       }
 
-      const tol = parseInt(hariToleransi || "1", 10);
-      params.set(
-        "hari_toleransi_faktur",
-        String(Number.isFinite(tol) && tol >= 0 ? tol : 1)
-      );
+      params.set("hari_toleransi_faktur", String(safeTol));
 
       const res = await fetch(
         `${API_URL}/lap-barang-kosong-faktur?${params.toString()}`,
@@ -507,9 +664,18 @@ export default function CekBarangKosongPage() {
             .toUpperCase() === activeKodeCus
       );
 
-      setRows(dataRows);
+      // Validasi silang dengan faktur asli customer
+      const checkResult = await reconcileWithActualInvoices(
+        dataRows,
+        token,
+        activeKodeCus,
+        safeTol
+      );
+
+      setRows(checkResult.rows);
+      setReconciledCount(checkResult.fixedCount);
       setHasFetched(true);
-      void hydratePricesForRows(dataRows, token);
+      void hydratePricesForRows(checkResult.rows, token);
     } catch (err: unknown) {
       const msg =
         err instanceof Error
@@ -719,7 +885,7 @@ export default function CekBarangKosongPage() {
             padding: 0 10mm;
           }
           .doc-header {
-            border-bottom: 2px solid #0f766e;
+            border-bottom: 2px solid #1d4ed8;
             padding-bottom: 6px;
             margin-bottom: 8px;
             display: flex;
@@ -805,13 +971,13 @@ export default function CekBarangKosongPage() {
             page-break-inside: avoid;
           }
           table.data-table th {
-            background: #0f766e;
+            background: #1d4ed8;
             color: #ffffff;
             font-size: 8.5px;
             font-weight: 700;
             text-transform: uppercase;
             padding: 5px 4px;
-            border: 1px solid #0f766e;
+            border: 1px solid #1d4ed8;
             text-align: left;
           }
           table.data-table td {
@@ -965,7 +1131,7 @@ export default function CekBarangKosongPage() {
       <Layout>
         <div className="min-h-[60vh] flex items-center justify-center">
           <div className="flex items-center gap-2 text-slate-600 text-sm font-medium">
-            <FiRefreshCw className="animate-spin text-teal-600" />
+            <FiRefreshCw className="animate-spin text-blue-600" />
             Memeriksa akses...
           </div>
         </div>
@@ -979,69 +1145,181 @@ export default function CekBarangKosongPage() {
         <title>Cek Barang Kosong Faktur - Koperasi Niaga Abadi</title>
       </Head>
 
-      <div className="min-h-screen bg-slate-50 pb-24 lg:pb-10 overflow-x-hidden">
-        <div className="w-full max-w-none mx-auto px-3 sm:px-6 py-4 space-y-4">
-          {/* Header */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <Link
-                href="/"
-                className="shrink-0 w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center transition-colors"
-                title="Kembali ke Beranda"
-              >
-                <FiArrowLeft className="w-4 h-4" />
-              </Link>
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-500 to-orange-500 text-white flex items-center justify-center shrink-0 shadow-sm">
-                <FiPackage className="w-5 h-5" />
+      <div className="min-h-screen bg-slate-50/70 pb-24 lg:pb-10 overflow-x-hidden">
+        <div className="w-full max-w-none px-2.5 sm:px-6 py-3 sm:py-5 space-y-3 sm:space-y-4">
+          {/* Header Gradien Biru + Filter Panel */}
+          <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-md">
+            <div className="flex flex-col gap-3 bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 px-3.5 py-3.5 text-white sm:flex-row sm:items-center sm:justify-between sm:p-5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/15">
+                  <FiPackage className="h-5 w-5 text-white" />
+                </div>
+                <div className="min-w-0">
+                  <h1 className="text-sm font-extrabold leading-tight sm:text-lg truncate">
+                    Barang Kosong / Belum Terkirim
+                  </h1>
+                  <p className="text-[11px] text-blue-100 leading-snug truncate">
+                    {kodeCus
+                      ? `Customer: ${kodeCus}${customerName !== "-" ? ` - ${customerName}` : ""}`
+                      : "Daftar barang pesanan (PO) yang belum atau kurang dikirim"}
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <h1 className="text-base sm:text-lg font-bold text-slate-800 truncate">
-                  Cek Barang Kosong Faktur
-                </h1>
-                <p className="text-xs text-slate-500 truncate">
-                  {kodeCus
-                    ? `Customer: ${kodeCus}${customerName !== "-" ? ` - ${customerName}` : ""}`
-                    : "Selisih item PO yang belum terpenuhi saat faktur"}
-                </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleAddAllToCart}
+                  disabled={
+                    bulkAdding ||
+                    filteredRows.filter((r) => getQtyKosong(r) > 0).length === 0
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold bg-white text-blue-700 hover:bg-blue-50 disabled:opacity-40 disabled:cursor-not-allowed transition active:scale-95 shadow-xs"
+                >
+                  <FiShoppingCart className="w-3.5 h-3.5" />
+                  {bulkAdding
+                    ? `Menambah (${bulkProgress})...`
+                    : "Pesan Semua Lagi"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={filteredRows.length === 0}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold bg-white/15 text-white hover:bg-white/25 disabled:opacity-40 disabled:cursor-not-allowed transition active:scale-95"
+                >
+                  <FiPrinter className="w-3.5 h-3.5" />
+                  PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => router.back()}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-3 py-1.5 text-[11px] font-bold text-blue-50 transition hover:bg-white/25 hover:text-white active:scale-95"
+                >
+                  <FiArrowLeft className="h-3.5 w-3.5" />
+                  <span>Kembali</span>
+                </button>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto">
-              <button
-                type="button"
-                onClick={handleAddAllToCart}
-                disabled={
-                  bulkAdding ||
-                  filteredRows.filter((r) => getQtyKosong(r) > 0).length === 0
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-sm"
-              >
-                <FiShoppingCart className="w-3.5 h-3.5" />
-                {bulkAdding
-                  ? `Menambah (${bulkProgress})...`
-                  : "Semua ke Keranjang"}
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadPdf}
-                disabled={filteredRows.length === 0}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                <FiPrinter className="w-3.5 h-3.5" />
-                Download PDF
-              </button>
-              <button
-                type="button"
-                onClick={() => fetchBarangKosong()}
-                disabled={loading}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-50 transition-colors shadow-sm"
-              >
-                <FiRefreshCw
-                  className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
-                />
-                Muat Ulang
-              </button>
-            </div>
+            {/* Form Filter */}
+            <form onSubmit={handleFilterSubmit} className="p-3 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-slate-700">
+                <span className="flex items-center gap-1.5">
+                  <FiFilter className="w-3.5 h-3.5 text-blue-600" />
+                  Filter Pencarian
+                </span>
+                {reconciledCount > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    <FiCheckCircle className="w-3 h-3" />
+                    {reconciledCount} item dicocokkan ulang dengan faktur asli
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3">
+                {/* Tgl Awal */}
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Tgl PO Awal
+                  </label>
+                  <div className="relative">
+                    <div className="flex w-full items-center justify-between rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-800">
+                      <span className="truncate">{formatShortDate(tglAwal)}</span>
+                      <FiCalendar className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                    </div>
+                    <input
+                      type="date"
+                      value={tglAwal}
+                      onChange={(e) => handleTglAwalChange(e.target.value)}
+                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                    />
+                  </div>
+                </div>
+
+                {/* Tgl Akhir */}
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Tgl PO Akhir
+                  </label>
+                  <div className="relative">
+                    <div className="flex w-full items-center justify-between rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-800">
+                      <span className="truncate">{formatShortDate(tglAkhir)}</span>
+                      <FiCalendar className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                    </div>
+                    <input
+                      type="date"
+                      value={tglAkhir}
+                      onChange={(e) => setTglAkhir(e.target.value)}
+                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                    />
+                  </div>
+                </div>
+
+                {/* Kode Customer (Terkunci / Read-Only) */}
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Kode Customer
+                  </label>
+                  <div className="relative">
+                    <FiUser className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={kodeCus || "-"}
+                      readOnly
+                      disabled
+                      className="w-full pl-8 pr-7 py-2 text-xs rounded-xl border border-slate-200 bg-slate-100 text-slate-700 font-bold uppercase cursor-not-allowed focus:outline-none"
+                    />
+                    <FiLock
+                      className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      title="Sesuai akun yang login"
+                    />
+                  </div>
+                </div>
+
+                {/* Status PO */}
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Status PO
+                  </label>
+                  <select
+                    value={statusPo}
+                    onChange={(e) => setStatusPo(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs font-semibold rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none"
+                  >
+                    <option value="PROSES KIRIM">PROSES KIRIM</option>
+                    <option value="SELESAI">SELESAI</option>
+                    <option value="">SEMUA STATUS</option>
+                  </select>
+                </div>
+
+                {/* Hari Toleransi + Submit */}
+                <div className="col-span-2 lg:col-span-1 flex items-end gap-2">
+                  <div className="w-24 shrink-0">
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Toleransi (Hr)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={365}
+                      value={hariToleransi}
+                      onChange={(e) => setHariToleransi(e.target.value)}
+                      className="w-full px-2 py-2 text-xs font-bold rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-center"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="flex-1 py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs disabled:opacity-50 transition active:scale-95 flex items-center justify-center gap-1.5"
+                  >
+                    <FiRefreshCw
+                      className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
+                    />
+                    <span>{loading ? "Cek..." : "Tampilkan"}</span>
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
 
           {/* Toast Notifikasi Keranjang */}
@@ -1070,112 +1348,6 @@ export default function CekBarangKosongPage() {
             </div>
           )}
 
-          {/* Filter Panel */}
-          <form
-            onSubmit={handleFilterSubmit}
-            className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3"
-          >
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-              <FiFilter className="w-3.5 h-3.5 text-teal-600" />
-              Filter Pencarian
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-              {/* Tgl Awal */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Tgl PO Awal
-                </label>
-                <div className="relative">
-                  <FiCalendar className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="date"
-                    value={tglAwal}
-                    onChange={(e) => handleTglAwalChange(e.target.value)}
-                    className="w-full pl-8 pr-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-teal-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Tgl Akhir */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Tgl PO Akhir
-                </label>
-                <div className="relative">
-                  <FiCalendar className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="date"
-                    value={tglAkhir}
-                    onChange={(e) => setTglAkhir(e.target.value)}
-                    className="w-full pl-8 pr-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-teal-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              {/* Kode Customer (Terkunci / Read-Only) */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Kode Customer
-                </label>
-                <div className="relative">
-                  <FiUser className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={kodeCus || "-"}
-                    readOnly
-                    disabled
-                    className="w-full pl-8 pr-8 py-2 text-xs sm:text-sm rounded-xl border border-slate-200 bg-slate-100 text-slate-700 font-bold uppercase cursor-not-allowed focus:outline-none"
-                  />
-                  <FiLock
-                    className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                    title="Sesuai akun yang login"
-                  />
-                </div>
-              </div>
-
-              {/* Status PO */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Status PO
-                </label>
-                <select
-                  value={statusPo}
-                  onChange={(e) => setStatusPo(e.target.value)}
-                  className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-teal-500 focus:outline-none"
-                >
-                  <option value="PROSES KIRIM">PROSES KIRIM</option>
-                  <option value="SELESAI">SELESAI</option>
-                  <option value="">SEMUA STATUS</option>
-                </select>
-              </div>
-
-              {/* Hari Toleransi + Submit */}
-              <div className="flex items-end gap-2">
-                <div className="w-24 shrink-0">
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Toleransi (Hr)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={365}
-                    value={hariToleransi}
-                    onChange={(e) => setHariToleransi(e.target.value)}
-                    className="w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-slate-300 bg-slate-50 focus:bg-white focus:border-teal-500 focus:outline-none text-center"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="flex-1 py-2 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold shadow-sm disabled:opacity-50 transition-colors"
-                >
-                  {loading ? "Memuat..." : "Tampilkan"}
-                </button>
-              </div>
-            </div>
-          </form>
-
           {/* Error Banner */}
           {errorMsg && (
             <div className="bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl p-3.5 flex items-start gap-2.5 text-xs sm:text-sm">
@@ -1192,47 +1364,47 @@ export default function CekBarangKosongPage() {
           )}
 
           {/* Summary Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
-            <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-3">
+            <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-xs">
               <div className="text-[11px] font-semibold text-slate-500">
-                Total Item Kosong
+                Item Belum Lengkap
               </div>
-              <div className="text-lg sm:text-xl font-extrabold text-slate-800 mt-0.5">
+              <div className="font-mono text-lg sm:text-xl font-extrabold text-slate-800 mt-0.5">
                 {filteredRows.length.toLocaleString("id-ID")}
               </div>
             </div>
-            <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
-              <div className="text-[11px] font-semibold text-slate-500">
-                Total Qty PO
+            <div className="bg-white rounded-2xl border border-blue-100 p-3 shadow-xs">
+              <div className="text-[11px] font-semibold text-blue-600">
+                Total Dipesan (PO)
               </div>
-              <div className="text-lg sm:text-xl font-extrabold text-blue-600 mt-0.5">
+              <div className="font-mono text-lg sm:text-xl font-extrabold text-blue-700 mt-0.5">
                 {summary.totalPo.toLocaleString("id-ID")}
               </div>
             </div>
-            <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
-              <div className="text-[11px] font-semibold text-slate-500">
-                Total Qty Faktur
+            <div className="bg-white rounded-2xl border border-emerald-100 p-3 shadow-xs">
+              <div className="text-[11px] font-semibold text-emerald-600">
+                Total Dikirim (Faktur)
               </div>
-              <div className="text-lg sm:text-xl font-extrabold text-emerald-600 mt-0.5">
+              <div className="font-mono text-lg sm:text-xl font-extrabold text-emerald-600 mt-0.5">
                 {summary.totalJual.toLocaleString("id-ID")}
               </div>
             </div>
-            <div className="bg-rose-50 rounded-2xl border border-rose-200 p-3 shadow-sm">
+            <div className="bg-rose-50 rounded-2xl border border-rose-200 p-3 shadow-xs">
               <div className="text-[11px] font-semibold text-rose-600">
-                Total Qty Kosong
+                Total Kurang / Kosong
               </div>
-              <div className="text-lg sm:text-xl font-extrabold text-rose-700 mt-0.5">
+              <div className="font-mono text-lg sm:text-xl font-extrabold text-rose-700 mt-0.5">
                 {summary.totalKosong.toLocaleString("id-ID")}
               </div>
             </div>
-            <div className="col-span-2 sm:col-span-2 lg:col-span-1 bg-rose-50 rounded-2xl border border-rose-200 p-3 shadow-sm">
+            <div className="col-span-2 sm:col-span-2 lg:col-span-1 bg-rose-50 rounded-2xl border border-rose-200 p-3 shadow-xs">
               <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-rose-600">
-                <span>Total Nilai Kosong</span>
+                <span>Estimasi Nilai Kosong</span>
                 {loadingPrices && (
                   <FiRefreshCw className="w-3 h-3 animate-spin text-rose-500" />
                 )}
               </div>
-              <div className="text-lg sm:text-xl font-extrabold text-rose-700 mt-0.5 truncate">
+              <div className="font-mono text-lg sm:text-xl font-extrabold text-rose-700 mt-0.5 truncate">
                 Rp {summary.totalNilaiKosong.toLocaleString("id-ID")}
               </div>
             </div>
@@ -1241,7 +1413,7 @@ export default function CekBarangKosongPage() {
           {/* Search Filter Bar */}
           <form
             onSubmit={handleSearchSubmit}
-            className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 flex items-center gap-2"
+            className="bg-white rounded-2xl border border-slate-200 shadow-xs p-2.5 sm:p-3 flex items-center gap-2"
           >
             <FiSearch className="w-4 h-4 text-slate-400 shrink-0 ml-1" />
             <input
@@ -1266,27 +1438,27 @@ export default function CekBarangKosongPage() {
 
           {/* Content: Loading / Empty / Data */}
           {loading ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
-              <FiRefreshCw className="w-6 h-6 text-teal-600 animate-spin mx-auto mb-2" />
-              <p className="text-sm text-slate-500 font-medium">
-                Mengambil data barang kosong dari server...
+            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center shadow-sm">
+              <div className="mx-auto mb-2 h-8 w-8 animate-spin rounded-full border-b-2 border-blue-600" />
+              <p className="text-xs sm:text-sm text-slate-500 font-medium">
+                Mencocokkan data PO dengan faktur asli...
               </p>
             </div>
           ) : filteredRows.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2">
-              <FiCheckCircle className="w-8 h-8 text-emerald-500 mx-auto" />
-              <p className="text-sm font-bold text-slate-700">
+            <div className="bg-white rounded-2xl border border-emerald-200 p-10 text-center space-y-2 shadow-sm">
+              <FiCheckCircle className="w-10 h-10 text-emerald-500 mx-auto" />
+              <p className="text-sm font-extrabold text-slate-800">
                 {hasFetched
-                  ? "Tidak ada data barang kosong pada filter ini."
+                  ? "Semua barang pesanan sudah lengkap / terkirim!"
                   : "Silakan pilih filter dan tekan Tampilkan."}
               </p>
               <p className="text-xs text-slate-500">
-                Coba ubah rentang tanggal PO atau kata kunci pencarian.
+                Tidak ada barang kosong pada periode dan status yang dipilih.
               </p>
             </div>
           ) : (
             <>
-              {/* Mobile View (Cards) */}
+              {/* Mobile View (Cards ramah konsumen) */}
               <div className="md:hidden space-y-2.5">
                 {filteredRows.map((row, idx) => {
                   const kdBr = String(row.kd_br || "").trim();
@@ -1296,6 +1468,7 @@ export default function CekBarangKosongPage() {
                   const nilaiKosong = getNilaiKosongRp(row, priceMap);
                   const isInCart = cartKdSet.has(kdBr);
                   const isAddingThis = addingKdBr === kdBr;
+                  const isPartial = qtyJual > 0;
                   const tglPoText = formatDateRange(
                     row.tgl_po_awal,
                     row.tgl_po_akhir
@@ -1308,22 +1481,35 @@ export default function CekBarangKosongPage() {
                   return (
                     <div
                       key={`${row.kd_cus}-${kdBr}-${idx}`}
-                      className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 space-y-2.5"
+                      className={`rounded-2xl border bg-white shadow-xs p-3.5 space-y-2.5 border-l-4 ${
+                        isPartial
+                          ? "border-amber-200 border-l-amber-400"
+                          : "border-rose-200 border-l-rose-500"
+                      }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-teal-50 text-teal-700">
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                isPartial
+                                  ? "bg-amber-50 text-amber-700 border-amber-200"
+                                  : "bg-rose-50 text-rose-700 border-rose-200"
+                              }`}
+                            >
+                              {isPartial ? "Kirim Sebagian" : "Kosong Total"}
+                            </span>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
                               {row.satuan || "-"}
                             </span>
                             {isInCart && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 inline-flex items-center gap-1">
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1">
                                 <FiCheck className="w-3 h-3" />
                                 Di Keranjang
                               </span>
                             )}
                           </div>
-                          <h3 className="text-xs font-bold text-slate-800 mt-1 leading-snug">
+                          <h3 className="text-xs font-extrabold text-slate-900 mt-1.5 leading-snug">
                             {row.nama_brg || "-"}
                           </h3>
                         </div>
@@ -1335,9 +1521,9 @@ export default function CekBarangKosongPage() {
                       <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-500">
                         <div>
                           <span className="block text-[10px] uppercase text-slate-400">
-                            Tgl PO
+                            Tgl Pesan (PO)
                           </span>
-                          <span className="font-medium text-slate-700">
+                          <span className="font-semibold text-slate-700">
                             {tglPoText}
                           </span>
                         </div>
@@ -1346,14 +1532,14 @@ export default function CekBarangKosongPage() {
                             Tgl Faktur
                           </span>
                           <span
-                            className={`font-medium ${
+                            className={`font-semibold ${
                               tglFakturText === "-"
-                                ? "text-amber-600"
+                                ? "text-rose-600"
                                 : "text-slate-700"
                             }`}
                           >
                             {tglFakturText === "-"
-                              ? "Belum Ada Faktur"
+                              ? "Belum Ada di Faktur"
                               : tglFakturText}
                           </span>
                         </div>
@@ -1362,35 +1548,35 @@ export default function CekBarangKosongPage() {
                       <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 text-center">
                         <div className="bg-blue-50/70 rounded-xl py-1.5">
                           <div className="text-[10px] text-blue-600 font-semibold">
-                            Qty PO
+                            Dipesan
                           </div>
-                          <div className="text-sm font-extrabold text-blue-700">
+                          <div className="font-mono text-sm font-extrabold text-blue-700">
                             {qtyPo.toLocaleString("id-ID")}
                           </div>
                         </div>
                         <div className="bg-emerald-50/70 rounded-xl py-1.5">
                           <div className="text-[10px] text-emerald-600 font-semibold">
-                            Qty Faktur
+                            Dikirim
                           </div>
-                          <div className="text-sm font-extrabold text-emerald-700">
+                          <div className="font-mono text-sm font-extrabold text-emerald-700">
                             {qtyJual.toLocaleString("id-ID")}
                           </div>
                         </div>
                         <div className="bg-rose-50 rounded-xl py-1.5 border border-rose-200">
                           <div className="text-[10px] text-rose-600 font-semibold">
-                            Qty Kosong
+                            Kurang
                           </div>
-                          <div className="text-sm font-extrabold text-rose-700">
+                          <div className="font-mono text-sm font-extrabold text-rose-700">
                             {qtyKosong.toLocaleString("id-ID")}
                           </div>
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-rose-50/80 border border-rose-200 text-xs">
+                      <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-rose-50/70 border border-rose-200 text-xs">
                         <span className="font-semibold text-rose-700">
-                          Nilai Kosong (Rp)
+                          Estimasi Nilai Kosong
                         </span>
-                        <span className="font-extrabold text-rose-700">
+                        <span className="font-mono font-extrabold text-rose-700">
                           Rp {nilaiKosong.toLocaleString("id-ID")}
                         </span>
                       </div>
@@ -1409,7 +1595,7 @@ export default function CekBarangKosongPage() {
                         <span>
                           {isAddingThis
                             ? "Menambahkan..."
-                            : `+ Masukkan Keranjang (${qtyKosong} ${row.satuan || ""})`}
+                            : `+ Pesan Lagi (${qtyKosong} ${row.satuan || ""})`}
                         </span>
                       </button>
                     </div>
@@ -1417,7 +1603,7 @@ export default function CekBarangKosongPage() {
                 })}
               </div>
 
-              {/* Desktop View (Table) */}
+              {/* Desktop View (Table Rapi & Ramah Konsumen) */}
               <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div className="overflow-x-auto max-h-[68vh]">
                   <table className="w-full text-left border-collapse">
@@ -1425,16 +1611,17 @@ export default function CekBarangKosongPage() {
                       <tr>
                         <th className="py-3 px-3 w-10 text-center">No</th>
                         <th className="py-3 px-3">Nama Barang</th>
+                        <th className="py-3 px-3 text-left">Status</th>
                         <th className="py-3 px-3 text-center">Satuan</th>
                         <th className="py-3 px-3">Tgl PO</th>
                         <th className="py-3 px-3">Tgl Faktur</th>
-                        <th className="py-3 px-3 text-right">Qty PO</th>
-                        <th className="py-3 px-3 text-right">Qty Faktur</th>
+                        <th className="py-3 px-3 text-right">Dipesan</th>
+                        <th className="py-3 px-3 text-right">Dikirim</th>
                         <th className="py-3 px-3 text-right bg-rose-50 text-rose-700">
-                          Qty Kosong
+                          Kurang
                         </th>
                         <th className="py-3 px-3 text-right bg-rose-50 text-rose-700 whitespace-nowrap">
-                          Nilai Kosong (Rp)
+                          Estimasi Nilai (Rp)
                         </th>
                         <th className="py-3 px-3 text-center w-36">Aksi</th>
                       </tr>
@@ -1448,6 +1635,7 @@ export default function CekBarangKosongPage() {
                         const nilaiKosong = getNilaiKosongRp(row, priceMap);
                         const isInCart = cartKdSet.has(kdBr);
                         const isAddingThis = addingKdBr === kdBr;
+                        const isPartial = qtyJual > 0;
                         const tglPoText = formatDateRange(
                           row.tgl_po_awal,
                           row.tgl_po_akhir
@@ -1460,12 +1648,16 @@ export default function CekBarangKosongPage() {
                         return (
                           <tr
                             key={`${row.kd_cus}-${kdBr}-${idx}`}
-                            className="hover:bg-slate-50 transition-colors"
+                            className={`transition-colors border-l-4 ${
+                              isPartial
+                                ? "bg-amber-50/35 hover:bg-amber-50/75 border-l-amber-400"
+                                : "bg-rose-50/35 hover:bg-rose-50/75 border-l-rose-400"
+                            }`}
                           >
                             <td className="py-2.5 px-3 text-center text-slate-400 font-semibold">
                               {idx + 1}
                             </td>
-                            <td className="py-2.5 px-3 font-medium text-slate-800">
+                            <td className="py-2.5 px-3 font-semibold text-slate-900">
                               <div className="flex items-center gap-2">
                                 <span>{row.nama_brg || "-"}</span>
                                 {isInCart && (
@@ -1475,8 +1667,19 @@ export default function CekBarangKosongPage() {
                                 )}
                               </div>
                             </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                                  isPartial
+                                    ? "bg-amber-100 text-amber-700 border-amber-200"
+                                    : "bg-rose-100 text-rose-700 border-rose-200"
+                                }`}
+                              >
+                                {isPartial ? "Kirim Sebagian" : "Kosong Total"}
+                              </span>
+                            </td>
                             <td className="py-2.5 px-3 text-center">
-                              <span className="px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 font-semibold text-[11px]">
+                              <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700 font-semibold text-[11px]">
                                 {row.satuan || "-"}
                               </span>
                             </td>
@@ -1485,7 +1688,7 @@ export default function CekBarangKosongPage() {
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap">
                               {tglFakturText === "-" ? (
-                                <span className="text-amber-600 font-medium">
+                                <span className="text-rose-600 font-medium">
                                   Belum Ada Faktur
                                 </span>
                               ) : (
@@ -1494,16 +1697,16 @@ export default function CekBarangKosongPage() {
                                 </span>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 text-right font-bold text-blue-600">
+                            <td className="py-2.5 px-3 text-right font-mono font-bold text-blue-700">
                               {qtyPo.toLocaleString("id-ID")}
                             </td>
-                            <td className="py-2.5 px-3 text-right font-bold text-emerald-600">
+                            <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-600">
                               {qtyJual.toLocaleString("id-ID")}
                             </td>
-                            <td className="py-2.5 px-3 text-right font-extrabold text-rose-600 bg-rose-50/50">
+                            <td className="py-2.5 px-3 text-right font-mono font-extrabold text-rose-600 bg-rose-50/60">
                               {qtyKosong.toLocaleString("id-ID")}
                             </td>
-                            <td className="py-2.5 px-3 text-right font-extrabold text-rose-700 bg-rose-50/50 whitespace-nowrap">
+                            <td className="py-2.5 px-3 text-right font-mono font-extrabold text-rose-700 bg-rose-50/60 whitespace-nowrap">
                               Rp {nilaiKosong.toLocaleString("id-ID")}
                             </td>
                             <td className="py-2.5 px-3 text-center">
@@ -1520,7 +1723,7 @@ export default function CekBarangKosongPage() {
                                 ) : (
                                   <FiShoppingCart className="w-3 h-3" />
                                 )}
-                                <span>+ Keranjang</span>
+                                <span>+ Pesan Lagi</span>
                               </button>
                             </td>
                           </tr>

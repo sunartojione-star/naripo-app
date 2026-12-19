@@ -257,7 +257,7 @@ export default function Home() {
 
   if (!isMounted) return null;
 
- // KHUSUS ROLE KARYAWAN: HANYA TAMPIL MENU STOK OPNAME, SO BS & ORDER KASIR
+  // KHUSUS ROLE KARYAWAN: HANYA TAMPIL MENU STOK OPNAME, SO BS & ORDER KASIR
   if (isKaryawan) {
     return (
       <Layout>
@@ -471,6 +471,14 @@ export default function Home() {
                     >
                       <FiPackage className="w-3.5 h-3.5 shrink-0" />
                       <span>DETAIL BARANG</span>
+                    </Link>
+
+                    <Link
+                      href="/po-pelanggan"
+                      className="col-span-2 bg-indigo-500 hover:bg-indigo-600 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
+                    >
+                      <FiClipboard className="w-3.5 h-3.5 shrink-0" />
+                      <span>PO PELANGGAN</span>
                     </Link>
                   </div>
                 </div>

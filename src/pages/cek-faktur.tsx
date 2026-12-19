@@ -2,10 +2,16 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
+import Head from "next/head";
+import { useRouter } from "next/router";
 import Layout from "@/components/Layout";
 import { detectBranchBrand } from "@/components/Layout/Header";
 import {
+  FiArrowLeft,
+  FiCalendar,
+  FiDollarSign,
   FiFileText,
+  FiFilter,
   FiSearch,
   FiX,
   FiPrinter,
@@ -13,6 +19,7 @@ import {
   FiAlertCircle,
   FiChevronLeft,
   FiChevronRight,
+  FiCreditCard,
 } from "react-icons/fi";
 
 interface FakturItem {
@@ -92,7 +99,19 @@ const toInputDate = (d: Date): string => {
   return `${yyyy}-${mm}-${dd}`;
 };
 
+const getJenisBadgeClass = (jenisRaw?: string | null): string => {
+  const j = String(jenisRaw || "").trim().toUpperCase();
+  if (j.includes("TUNAI") || j.includes("CASH")) {
+    return "bg-emerald-50 text-emerald-700 border-emerald-200";
+  }
+  if (j.includes("KREDIT") || j.includes("BON")) {
+    return "bg-amber-50 text-amber-700 border-amber-200";
+  }
+  return "bg-slate-100 text-slate-700 border-slate-200";
+};
+
 export default function CekFakturPage() {
+  const router = useRouter();
   const rawApiUrl =
     process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api";
   const apiUrl = rawApiUrl.replace(/\/$/, "");
@@ -529,7 +548,7 @@ export default function CekFakturPage() {
     return (
       <Layout>
         <div className="max-w-md mx-auto my-12 bg-white rounded-2xl shadow-sm border border-slate-200 p-6 text-center">
-          <FiFileText className="w-12 h-12 text-emerald-600 mx-auto mb-3" />
+          <FiFileText className="w-12 h-12 text-blue-600 mx-auto mb-3" />
           <h1 className="text-lg font-bold text-slate-800 mb-2">
             Login Diperlukan
           </h1>
@@ -539,7 +558,7 @@ export default function CekFakturPage() {
           </p>
           <Link
             href="/login"
-            className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-semibold text-sm hover:bg-emerald-700"
+            className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-blue-600 text-white font-semibold text-sm hover:bg-blue-700"
           >
             Login Sekarang
           </Link>
@@ -550,226 +569,390 @@ export default function CekFakturPage() {
 
   return (
     <Layout>
-      <div className="w-full max-w-none px-3 sm:px-6 lg:px-8 py-4 pb-24">
-        {/* Filter Card */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5 sm:p-4 mb-4 space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            {(
-              [
-                { id: "today", label: "Hari Ini" },
-                { id: "7days", label: "7 Hari" },
-                { id: "month", label: "Bulan Ini" },
-                { id: "all", label: "Semua" },
-              ] as { id: PresetRange; label: string }[]
-            ).map((btn) => (
-              <button
-                key={btn.id}
-                type="button"
-                onClick={() => applyPreset(btn.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
-                  preset === btn.id
-                    ? "bg-emerald-600 text-white shadow-sm"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                }`}
-              >
-                {btn.label}
-              </button>
-            ))}
+      <Head>
+        <title>Cek Faktur - Naripo</title>
+      </Head>
 
-            <button
-              type="button"
-              onClick={() => fetchFaktur(currentPage)}
-              disabled={loading}
-              className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold disabled:opacity-50"
-            >
-              <FiRefreshCw className={loading ? "animate-spin" : ""} />
-              Muat Ulang
-            </button>
+      <div className="min-h-screen bg-slate-50/70 px-2.5 pt-2.5 pb-24 sm:px-4 sm:py-6">
+        <div className="w-full max-w-none space-y-3 sm:space-y-4">
+          {/* Header & Filter Card */}
+          <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-md">
+            <div className="flex items-start justify-between gap-2 bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 px-3.5 py-3.5 text-white sm:items-center sm:p-5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/15 sm:h-10 sm:w-10">
+                  <FiFileText className="h-5 w-5 text-white" />
+                </div>
+                <div className="min-w-0">
+                  <h1 className="text-sm font-extrabold leading-tight sm:text-lg">
+                    Cek Faktur Penjualan
+                  </h1>
+                  <p className="text-[11px] text-blue-100 leading-snug">
+                    {branchSubtitle} • Klik faktur untuk melihat rincian &amp; cetak
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => router.back()}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-3 py-1.5 text-[11px] font-semibold text-blue-50 transition hover:bg-white/25 hover:text-white active:scale-95"
+              >
+                <FiArrowLeft className="h-3.5 w-3.5" />
+                <span>Kembali</span>
+              </button>
+            </div>
+
+            <div className="p-3 sm:p-5 space-y-3">
+              {/* Baris Preset & Muat Ulang */}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 mr-1">
+                  <FiFilter className="h-3.5 w-3.5 text-blue-600" />
+                  Periode:
+                </span>
+
+                {(
+                  [
+                    { id: "today", label: "Hari Ini" },
+                    { id: "7days", label: "7 Hari" },
+                    { id: "month", label: "Bulan Ini" },
+                    { id: "all", label: "Semua" },
+                  ] as { id: PresetRange; label: string }[]
+                ).map((btn) => (
+                  <button
+                    key={btn.id}
+                    type="button"
+                    onClick={() => applyPreset(btn.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition active:scale-95 ${
+                      preset === btn.id
+                        ? "bg-blue-600 text-white shadow-sm"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    {btn.label}
+                  </button>
+                ))}
+
+                <button
+                  type="button"
+                  onClick={() => fetchFaktur(currentPage)}
+                  disabled={loading}
+                  className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition active:scale-95 disabled:opacity-50"
+                >
+                  <FiRefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                  <span>{loading ? "Memuat..." : "Muat Ulang"}</span>
+                </button>
+              </div>
+
+              {/* Filter Tanggal */}
+              {preset !== "all" && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Dari Tanggal
+                    </label>
+                    <div className="relative">
+                      <div className="flex w-full items-center justify-between rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800">
+                        <span className="truncate">
+                          {formatDateID(startDate)}
+                        </span>
+                        <FiCalendar className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                      </div>
+                      <input
+                        type="date"
+                        value={startDate}
+                        onChange={(e) => {
+                          setCurrentPage(1);
+                          setStartDate(e.target.value);
+                        }}
+                        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Sampai Tanggal
+                    </label>
+                    <div className="relative">
+                      <div className="flex w-full items-center justify-between rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800">
+                        <span className="truncate">
+                          {formatDateID(endDate)}
+                        </span>
+                        <FiCalendar className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                      </div>
+                      <input
+                        type="date"
+                        value={endDate}
+                        onChange={(e) => {
+                          setCurrentPage(1);
+                          setEndDate(e.target.value);
+                        }}
+                        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Filter Jenis & Cari */}
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <select
+                  value={jenisJual}
+                  onChange={(e) => {
+                    setCurrentPage(1);
+                    setJenisJual(e.target.value);
+                  }}
+                  className="sm:w-48 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="">Semua Jenis</option>
+                  <option value="Kredit">Kredit</option>
+                  <option value="Tunai">Tunai</option>
+                </select>
+
+                <form
+                  onSubmit={handleSearchSubmit}
+                  className="flex-1 flex items-center gap-2"
+                >
+                  <div className="relative flex-1">
+                    <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      ref={searchInputRef}
+                      type="search"
+                      enterKeyHint="search"
+                      value={searchNoJual}
+                      onChange={(e) => setSearchNoJual(e.target.value)}
+                      placeholder="Cari No. Faktur..."
+                      className="w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-8 py-2 text-xs sm:text-sm text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    {searchNoJual && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchNoJual("");
+                          setAppliedSearch("");
+                          setCurrentPage(1);
+                        }}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      >
+                        <FiX className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold shadow-xs transition active:scale-95"
+                  >
+                    Cari
+                  </button>
+                </form>
+              </div>
+            </div>
           </div>
 
-          {preset !== "all" && (
-            <div className="grid grid-cols-2 gap-2.5">
+          {/* 3 Kartu KPI */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
+            <div className="flex items-center justify-between rounded-2xl border border-blue-100 bg-white px-4 py-3 shadow-xs">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  Dari Tanggal
-                </label>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => {
-                    setCurrentPage(1);
-                    setStartDate(e.target.value);
-                  }}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs sm:text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Total Faktur
+                </p>
+                <p className="font-mono text-lg font-extrabold text-blue-700 mt-0.5">
+                  {displayTotalFaktur}
+                </p>
               </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-                  Sampai Tanggal
-                </label>
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => {
-                    setCurrentPage(1);
-                    setEndDate(e.target.value);
-                  }}
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs sm:text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
+                <FiFileText className="h-5 w-5" />
               </div>
+            </div>
+
+            <div className="flex items-center justify-between rounded-2xl border border-emerald-100 bg-white px-4 py-3 shadow-xs">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Total Jual
+                </p>
+                <p className="font-mono text-base sm:text-lg font-extrabold text-emerald-600 mt-0.5 truncate">
+                  {formatRupiah(displayTotalJual)}
+                </p>
+              </div>
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+                <FiDollarSign className="h-5 w-5" />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between rounded-2xl border border-indigo-100 bg-white px-4 py-3 shadow-xs">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Saldo Akhir
+                </p>
+                <p className="font-mono text-base sm:text-lg font-extrabold text-indigo-700 mt-0.5 truncate">
+                  {formatRupiah(displaySaldoAkhir)}
+                </p>
+              </div>
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                <FiCreditCard className="h-5 w-5" />
+              </div>
+            </div>
+          </div>
+
+          {/* Error Banner */}
+          {errorMsg && (
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-700 flex items-center gap-2.5">
+              <FiAlertCircle className="w-5 h-5 shrink-0" />
+              <span>{errorMsg}</span>
             </div>
           )}
 
-          <div className="flex flex-col sm:flex-row gap-2.5">
-            <select
-              value={jenisJual}
-              onChange={(e) => {
-                setCurrentPage(1);
-                setJenisJual(e.target.value);
-              }}
-              className="sm:w-48 rounded-xl border border-slate-200 px-3 py-2 text-xs sm:text-sm text-slate-700 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            >
-              <option value="">Semua Jenis</option>
-              <option value="Kredit">Kredit</option>
-              <option value="Tunai">Tunai</option>
-            </select>
+          {/* List Faktur */}
+          {loading ? (
+            <div className="rounded-2xl border border-slate-100 bg-white p-8 text-center shadow-sm">
+              <div className="mx-auto mb-2 h-8 w-8 animate-spin rounded-full border-b-2 border-blue-600" />
+              <p className="text-xs sm:text-sm text-slate-500">
+                Memuat data faktur...
+              </p>
+            </div>
+          ) : fakturList.length === 0 ? (
+            <div className="rounded-2xl border border-slate-100 bg-white p-8 text-center text-xs sm:text-sm text-slate-500 shadow-sm">
+              Tidak ada faktur ditemukan untuk filter yang dipilih.
+            </div>
+          ) : (
+            <>
+              {/* Tampilan HP: Kartu Kompak */}
+              <div className="space-y-2.5 md:hidden">
+                {fakturList.map((item) => (
+                  <button
+                    key={String(item.no_jual)}
+                    type="button"
+                    onClick={() => handleOpenDetail(item)}
+                    className="w-full text-left bg-white hover:bg-blue-50/40 rounded-2xl border border-slate-200 p-3.5 shadow-xs transition active:scale-[0.99]"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-mono text-sm font-extrabold text-blue-700">
+                          #{item.no_jual}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          {formatDateID(item.tgl_jual)} • {item.waktu || "-"}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <span
+                          className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${getJenisBadgeClass(
+                            item.jenis_jual
+                          )}`}
+                        >
+                          {item.jenis_jual || "-"}
+                        </span>
+                        <div className="text-[11px] text-slate-500 mt-1">
+                          Kasir: {item.kasir || item.userID || "-"}
+                        </div>
+                      </div>
+                    </div>
 
-            <form
-              onSubmit={handleSearchSubmit}
-              className="flex-1 flex items-center gap-2"
-            >
-              <div className="relative flex-1">
-                <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  ref={searchInputRef}
-                  type="search"
-                  enterKeyHint="search"
-                  value={searchNoJual}
-                  onChange={(e) => setSearchNoJual(e.target.value)}
-                  placeholder="Cari No. Faktur..."
-                  className="w-full rounded-xl border border-slate-200 pl-9 pr-3 py-2 text-xs sm:text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
+                    <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+                      <span className="font-mono font-semibold text-indigo-700">
+                        Saldo: {formatRupiah(item.saldo_akhir)}
+                      </span>
+                      <span className="font-mono font-extrabold text-emerald-700">
+                        {formatRupiah(item.total_jual)}
+                      </span>
+                    </div>
+                  </button>
+                ))}
               </div>
+
+              {/* Tampilan PC: Tabel Rapi Full Width */}
+              <div className="hidden md:block overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-xs sm:text-sm">
+                    <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                      <tr>
+                        <th className="px-4 py-3 text-left font-bold">
+                          No. Faktur
+                        </th>
+                        <th className="px-4 py-3 text-left font-bold">
+                          Tanggal / Jam
+                        </th>
+                        <th className="px-4 py-3 text-left font-bold">Jenis</th>
+                        <th className="px-4 py-3 text-left font-bold">Kasir</th>
+                        <th className="px-4 py-3 text-left font-bold">Memo</th>
+                        <th className="px-4 py-3 text-right font-bold">
+                          Saldo Akhir
+                        </th>
+                        <th className="px-4 py-3 text-right font-bold">
+                          Total Jual
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {fakturList.map((item) => (
+                        <tr
+                          key={String(item.no_jual)}
+                          onClick={() => handleOpenDetail(item)}
+                          className="cursor-pointer transition-colors hover:bg-blue-50/70 active:bg-blue-100/60"
+                        >
+                          <td className="px-4 py-3 font-mono font-bold text-blue-700 whitespace-nowrap">
+                            #{item.no_jual}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap text-slate-700">
+                            {formatDateID(item.tgl_jual)}
+                            <span className="text-slate-400">
+                              {item.waktu ? ` • ${item.waktu}` : ""}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${getJenisBadgeClass(
+                                item.jenis_jual
+                              )}`}
+                            >
+                              {item.jenis_jual || "-"}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap text-slate-700 font-medium">
+                            {item.kasir || item.userID || "-"}
+                          </td>
+                          <td className="px-4 py-3 text-slate-500 max-w-[260px] truncate">
+                            {item.memo || "-"}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono font-semibold text-indigo-700 whitespace-nowrap">
+                            {formatRupiah(item.saldo_akhir)}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono font-extrabold text-emerald-700 whitespace-nowrap">
+                            {formatRupiah(item.total_jual)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Pagination */}
+          {lastPage > 1 && (
+            <div className="flex items-center justify-between bg-white rounded-2xl border border-slate-200 px-4 py-2.5 text-xs shadow-xs">
               <button
-                type="submit"
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold"
-              >
-                Cari
-              </button>
-            </form>
-          </div>
-        </div>
-
-        {/* Summary Cards */}
-        <div className="grid grid-cols-3 gap-2.5 sm:gap-3 mb-4">
-          <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
-            <p className="text-[11px] text-slate-500 font-medium">
-              Total Faktur
-            </p>
-            <p className="text-base sm:text-lg font-bold text-slate-800 mt-0.5">
-              {displayTotalFaktur}
-            </p>
-          </div>
-          <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
-            <p className="text-[11px] text-slate-500 font-medium">
-              Total Jual
-            </p>
-            <p className="text-sm sm:text-base font-bold text-emerald-600 mt-0.5 break-words">
-              {formatRupiah(displayTotalJual)}
-            </p>
-          </div>
-          <div className="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm">
-            <p className="text-[11px] text-slate-500 font-medium">
-              Saldo Akhir
-            </p>
-            <p className="text-sm sm:text-base font-bold text-blue-600 mt-0.5 break-words">
-              {formatRupiah(displaySaldoAkhir)}
-            </p>
-          </div>
-        </div>
-
-        {/* Error Banner */}
-        {errorMsg && (
-          <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-700 flex items-center gap-2.5">
-            <FiAlertCircle className="w-5 h-5 shrink-0" />
-            <span>{errorMsg}</span>
-          </div>
-        )}
-
-        {/* List Faktur */}
-        {loading ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-            Memuat data faktur...
-          </div>
-        ) : fakturList.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-            Tidak ada faktur ditemukan untuk filter yang dipilih.
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {fakturList.map((item) => (
-              <button
-                key={String(item.no_jual)}
                 type="button"
-                onClick={() => handleOpenDetail(item)}
-                className="w-full text-left bg-white hover:bg-emerald-50/40 rounded-2xl border border-slate-200 p-3.5 sm:p-4 shadow-sm transition"
+                disabled={currentPage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold disabled:opacity-40"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-base font-bold text-emerald-700">
-                      #{item.no_jual}
-                    </div>
-                    <div className="text-xs text-slate-500 mt-0.5">
-                      {formatDateID(item.tgl_jual)} • {item.waktu || "-"}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                      {item.jenis_jual || "-"}
-                    </span>
-                    <div className="text-[11px] text-slate-500 mt-1">
-                      Kasir: {item.kasir || item.userID || "-"}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs sm:text-sm">
-                  <span className="font-semibold text-blue-600">
-                    Saldo Akhir: {formatRupiah(item.saldo_akhir)}
-                  </span>
-                  <span className="font-bold text-emerald-700">
-                    {formatRupiah(item.total_jual)}
-                  </span>
-                </div>
+                <FiChevronLeft /> Sebelumnya
               </button>
-            ))}
-          </div>
-        )}
-
-        {/* Pagination */}
-        {lastPage > 1 && (
-          <div className="mt-4 flex items-center justify-between bg-white rounded-2xl border border-slate-200 px-4 py-2.5 text-xs">
-            <button
-              type="button"
-              disabled={currentPage <= 1}
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold disabled:opacity-40"
-            >
-              <FiChevronLeft /> Sebelumnya
-            </button>
-            <span className="text-slate-600 font-medium">
-              Halaman {currentPage} / {lastPage}
-            </span>
-            <button
-              type="button"
-              disabled={currentPage >= lastPage}
-              onClick={() => setCurrentPage((p) => Math.min(lastPage, p + 1))}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 font-semibold disabled:opacity-40"
-            >
-              Berikutnya <FiChevronRight />
-            </button>
-          </div>
-        )}
+              <span className="text-slate-600 font-semibold">
+                Halaman {currentPage} / {lastPage}
+              </span>
+              <button
+                type="button"
+                disabled={currentPage >= lastPage}
+                onClick={() => setCurrentPage((p) => Math.min(lastPage, p + 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold disabled:opacity-40"
+              >
+                Berikutnya <FiChevronRight />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Modal Detail Faktur Penjualan (Full Screen) */}
@@ -1112,7 +1295,7 @@ export default function CekFakturPage() {
             <button
               type="button"
               onClick={() => setNoticeModal(null)}
-              className="w-full py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700"
+              className="w-full py-2 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700"
             >
               OK
             </button>

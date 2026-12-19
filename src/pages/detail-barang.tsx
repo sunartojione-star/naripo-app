@@ -15,6 +15,9 @@ import {
   FiAlertCircle,
   FiChevronDown,
   FiCheck,
+  FiDollarSign,
+  FiBox,
+  FiLayers,
 } from "react-icons/fi";
 
 interface BarangAktif {
@@ -23,6 +26,10 @@ interface BarangAktif {
   nama: string;
   kd_sp?: string;
   satuan?: string;
+  hpp_terakhir?: string | number;
+  hpp_akhir?: string | number;
+  h_beli?: string | number;
+  harga_beli?: string | number;
   hpp?: string | number;
   hpp_beli?: string | number;
   h_anggota?: string | number;
@@ -67,6 +74,34 @@ function formatDateDDMMYYYY(val: string | undefined | null): string {
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const yyyy = d.getFullYear();
   return `${dd}-${mm}-${yyyy}`;
+}
+
+// Murni mengambil field hpp (bukan hpp_akhir / hpp_terakhir / hpp_beli)
+function getBarangHpp(item: BarangAktif): number {
+  const raw = item.hpp ?? 0;
+  const num = typeof raw === "string" ? parseFloat(raw) : Number(raw);
+  return Number.isFinite(num) ? num : 0;
+}
+
+// Sama persis dengan query VB: (hpp * stok_akhir) dengan stok_akhir <> 0
+function getStockValueRp(item: BarangAktif): number {
+  const stok = Number(item.stok_akhir ?? 0);
+  const hpp = getBarangHpp(item);
+  if (!Number.isFinite(stok) || !Number.isFinite(hpp) || stok === 0) {
+    return 0;
+  }
+  return stok * hpp;
+}
+
+function getKetBadgeClass(ketRaw: string): string {
+  const k = ketRaw.trim().toUpperCase();
+  if (k.includes("NAIK")) {
+    return "bg-amber-100 text-amber-800 border border-amber-200";
+  }
+  if (k.includes("TURUN")) {
+    return "bg-emerald-100 text-emerald-700 border border-emerald-200";
+  }
+  return "bg-slate-100 text-slate-700 border border-slate-200";
 }
 
 function extractList(json: any): BarangAktif[] {
@@ -700,6 +735,29 @@ export default function DetailBarangPage() {
     });
   }, [items, search, selectedSupplier, filterMode, supplierNames]);
 
+  const stockSummary = useMemo(() => {
+    let totalQtyStok = 0;
+    let totalNilaiHpp = 0;
+    let totalStokHabis = 0;
+
+    for (const item of filteredItems) {
+      const stok = Number(item.stok_akhir ?? 0);
+      if (Number.isFinite(stok) && stok !== 0) {
+        totalQtyStok += stok;
+      } else {
+        totalStokHabis += 1;
+      }
+      totalNilaiHpp += getStockValueRp(item);
+    }
+
+    return {
+      totalBarang: filteredItems.length,
+      totalQtyStok,
+      totalNilaiHpp,
+      totalStokHabis,
+    };
+  }, [filteredItems]);
+
   useEffect(() => {
     setVisibleCount(BATCH_SIZE);
   }, [search, selectedSupplier, filterMode]);
@@ -789,19 +847,19 @@ export default function DetailBarangPage() {
         <title>Detail Barang (Admin) - Naripo</title>
       </Head>
 
-      <div className="w-full max-w-nonepx-2 sm:px-4 py-3 sm:py-5 min-h-screen text-xs">
-        {/* Sticky Header & Pencarian */}
-        <div className="sticky top-0 z-20 bg-white/95 backdrop-blur border border-slate-200 rounded-xl shadow-xs p-3 mb-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
-                <FiPackage className="w-4 h-4" />
+      <div className="w-full max-w-none bg-slate-50/70 px-2.5 sm:px-4 py-3 sm:py-5 min-h-screen pb-24 text-xs space-y-3">
+        {/* Header Gradien Biru + Pencarian */}
+        <div className="overflow-hidden bg-white border border-slate-100 rounded-2xl shadow-md">
+          <div className="flex items-start justify-between gap-2 bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 px-3.5 py-3.5 text-white sm:items-center sm:px-5 sm:py-4">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-white/20 bg-white/15 flex items-center justify-center shrink-0">
+                <FiPackage className="w-5 h-5 text-white" />
               </div>
-              <div>
-                <h1 className="font-bold text-slate-800 text-sm sm:text-base leading-tight">
+              <div className="min-w-0">
+                <h1 className="font-extrabold text-sm sm:text-lg leading-tight">
                   Detail Barang Aktif
                 </h1>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-blue-100 truncate">
                   {loading
                     ? "Memuat barang pertama..."
                     : syncingMore
@@ -811,331 +869,424 @@ export default function DetailBarangPage() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleRefresh}
-              disabled={loading || syncingMore}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold border border-slate-300 text-xs transition active:scale-95 disabled:opacity-50"
-            >
-              <FiRefreshCw
-                className={`w-3.5 h-3.5 ${
-                  loading || syncingMore ? "animate-spin" : ""
-                }`}
-              />
-              <span>Muat Ulang</span>
-            </button>
-          </div>
-
-          <div className="flex flex-col sm:flex-row gap-2">
-            {/* Pencarian Barang */}
-            <div className="relative flex-1">
-              <FiSearch className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                }}
-                placeholder="Cari nama barang, barcode, supplier, atau keterangan..."
-                className="w-full pl-9 pr-3 py-2 text-xs text-slate-800 bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:border-blue-500 focus:outline-none"
-              />
-            </div>
-
-            {/* Combobox Pencarian Supplier (ketik + PgUp/PgDn/Panah) */}
-            <div ref={supplierBoxRef} className="relative sm:w-72">
-              <div className="relative flex items-center">
-                <FiSearch className="w-3.5 h-3.5 text-blue-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={supplierQuery}
-                  onFocus={() => setSupplierOpen(true)}
-                  onChange={(e) => {
-                    const val = e.target.value.toUpperCase();
-                    setSupplierQuery(val);
-                    if (!val) setSelectedSupplier("");
-                    setSupplierOpen(true);
-                  }}
-                  onKeyDown={handleSupplierKeyDown}
-                  placeholder={`Pilih / ketik nama supplier (${supplierOptions.length})`}
-                  aria-label="Cari Supplier"
-                  className={`w-full pl-8 pr-14 py-2 text-xs rounded-lg border focus:outline-none font-semibold transition ${
-                    selectedSupplier
-                      ? "bg-blue-50/70 border-blue-400 text-blue-900"
-                      : "bg-slate-50 border-slate-300 text-slate-800 focus:bg-white focus:border-blue-500"
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={loading || syncingMore}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white font-semibold text-[11px] transition active:scale-95 disabled:opacity-50"
+              >
+                <FiRefreshCw
+                  className={`w-3.5 h-3.5 ${
+                    loading || syncingMore ? "animate-spin" : ""
                   }`}
                 />
-                <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                  {(supplierQuery || selectedSupplier) && (
-                    <button
-                      type="button"
-                      onClick={handleClearSupplier}
-                      title="Reset Supplier"
-                      className="p-1 text-slate-400 hover:text-red-600 rounded"
-                    >
-                      <FiX className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setSupplierOpen((prev) => !prev)}
-                    title="Buka daftar supplier"
-                    className="p-1 text-slate-500 hover:text-slate-800 rounded"
-                  >
-                    <FiChevronDown
-                      className={`w-3.5 h-3.5 transition-transform ${
-                        supplierOpen ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
-                </div>
+                <span className="hidden sm:inline">Muat Ulang</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => router.back()}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-blue-50 hover:text-white font-semibold text-[11px] transition active:scale-95"
+              >
+                <FiArrowLeft className="w-3.5 h-3.5" />
+                <span>Kembali</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="p-3 sm:p-4 space-y-2.5">
+            <div className="flex flex-col sm:flex-row gap-2">
+              {/* Pencarian Barang */}
+              <div className="relative flex-1">
+                <FiSearch className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                  }}
+                  placeholder="Cari nama barang, barcode, supplier, atau keterangan..."
+                  className="w-full pl-9 pr-3 py-2 text-xs text-slate-800 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-blue-500 focus:outline-none"
+                />
               </div>
 
-              {supplierOpen && (
-                <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl z-40 overflow-hidden">
-                  <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[10px] text-slate-500">
-                    <span>{comboboxSuppliers.length} pilihan</span>
-                    <span className="hidden sm:inline font-mono">
-                      ↑↓ / PgUp PgDn / Enter
-                    </span>
-                  </div>
-
-                  <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
-                    {comboboxSuppliers.length === 0 ? (
-                      <div className="px-3 py-4 text-center text-slate-400 text-xs">
-                        Supplier &quot;{supplierQuery}&quot; tidak ditemukan
-                      </div>
-                    ) : (
-                      comboboxSuppliers.map((opt, idx) => {
-                        const isHighlighted = idx === supplierHighlight;
-                        const isSelected = selectedSupplier === opt.value;
-                        return (
-                          <button
-                            key={opt.value || "__ALL__"}
-                            ref={(el) => {
-                              supplierOptionRefs.current[idx] = el;
-                            }}
-                            type="button"
-                            onMouseEnter={() => setSupplierHighlight(idx)}
-                            onClick={() => handleSelectSupplier(opt.value)}
-                            className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs transition ${
-                              isHighlighted
-                                ? "bg-blue-600 text-white"
-                                : isSelected
-                                ? "bg-blue-50 text-blue-800 font-bold"
-                                : "text-slate-700 hover:bg-slate-50"
-                            }`}
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <FiCheck
-                                className={`w-3.5 h-3.5 shrink-0 ${
-                                  isSelected ? "opacity-100" : "opacity-0"
-                                }`}
-                              />
-                              <span className="truncate font-semibold">
-                                {opt.label}
-                              </span>
-                            </div>
-                            <span
-                              className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono shrink-0 ${
-                                isHighlighted
-                                  ? "bg-blue-500 text-white"
-                                  : "bg-slate-100 text-slate-600"
-                              }`}
-                            >
-                              {opt.count}
-                            </span>
-                          </button>
-                        );
-                      })
+              {/* Combobox Pencarian Supplier (ketik + PgUp/PgDn/Panah) */}
+              <div ref={supplierBoxRef} className="relative sm:w-80">
+                <div className="relative flex items-center">
+                  <FiSearch className="w-3.5 h-3.5 text-blue-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={supplierQuery}
+                    onFocus={() => setSupplierOpen(true)}
+                    onChange={(e) => {
+                      const val = e.target.value.toUpperCase();
+                      setSupplierQuery(val);
+                      if (!val) setSelectedSupplier("");
+                      setSupplierOpen(true);
+                    }}
+                    onKeyDown={handleSupplierKeyDown}
+                    placeholder={`Pilih / ketik nama supplier (${supplierOptions.length})`}
+                    aria-label="Cari Supplier"
+                    className={`w-full pl-8 pr-14 py-2 text-xs rounded-xl border focus:outline-none font-semibold transition ${
+                      selectedSupplier
+                        ? "bg-blue-50/70 border-blue-400 text-blue-900"
+                        : "bg-slate-50 border-slate-300 text-slate-800 focus:bg-white focus:border-blue-500"
+                    }`}
+                  />
+                  <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                    {(supplierQuery || selectedSupplier) && (
+                      <button
+                        type="button"
+                        onClick={handleClearSupplier}
+                        title="Reset Supplier"
+                        className="p-1 text-slate-400 hover:text-red-600 rounded"
+                      >
+                        <FiX className="w-3.5 h-3.5" />
+                      </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => setSupplierOpen((prev) => !prev)}
+                      title="Buka daftar supplier"
+                      className="p-1 text-slate-500 hover:text-slate-800 rounded"
+                    >
+                      <FiChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          supplierOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
                   </div>
                 </div>
+
+                {supplierOpen && (
+                  <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl z-40 overflow-hidden">
+                    <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[10px] text-slate-500">
+                      <span>{comboboxSuppliers.length} pilihan</span>
+                      <span className="hidden sm:inline font-mono">
+                        ↑↓ / PgUp PgDn / Enter
+                      </span>
+                    </div>
+
+                    <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                      {comboboxSuppliers.length === 0 ? (
+                        <div className="px-3 py-4 text-center text-slate-400 text-xs">
+                          Supplier &quot;{supplierQuery}&quot; tidak ditemukan
+                        </div>
+                      ) : (
+                        comboboxSuppliers.map((opt, idx) => {
+                          const isHighlighted = idx === supplierHighlight;
+                          const isSelected = selectedSupplier === opt.value;
+                          return (
+                            <button
+                              key={opt.value || "__ALL__"}
+                              ref={(el) => {
+                                supplierOptionRefs.current[idx] = el;
+                              }}
+                              type="button"
+                              onMouseEnter={() => setSupplierHighlight(idx)}
+                              onClick={() => handleSelectSupplier(opt.value)}
+                              className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs transition ${
+                                isHighlighted
+                                  ? "bg-blue-600 text-white"
+                                  : isSelected
+                                  ? "bg-blue-50 text-blue-800 font-bold"
+                                  : "text-slate-700 hover:bg-slate-50"
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <FiCheck
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    isSelected ? "opacity-100" : "opacity-0"
+                                  }`}
+                                />
+                                <span className="truncate font-semibold">
+                                  {opt.label}
+                                </span>
+                              </div>
+                              <span
+                                className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono shrink-0 ${
+                                  isHighlighted
+                                    ? "bg-blue-500 text-white"
+                                    : "bg-slate-100 text-slate-600"
+                                }`}
+                              >
+                                {opt.count}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Filter Tab Status */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {(
+                [
+                  { id: "ALL", label: "Semua" },
+                  { id: "STOK_ADA", label: "Stok > 0" },
+                  { id: "STOK_MENIPIS", label: "Stok ≤ 5" },
+                  { id: "STOK_HABIS", label: "Stok Habis" },
+                  { id: "NAIK", label: "Harga Naik" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setFilterMode(tab.id);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg font-bold text-[11px] whitespace-nowrap border transition ${
+                    filterMode === tab.id
+                      ? "bg-blue-600 text-white border-blue-600"
+                      : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+
+              {selectedSupplier && (
+                <button
+                  type="button"
+                  onClick={handleClearSupplier}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-bold text-[11px] whitespace-nowrap bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 max-w-[220px]"
+                >
+                  <span className="truncate">
+                    Sup: {getSupplierNameOnly(selectedSupplier)}
+                  </span>
+                  <FiX className="w-3 h-3 shrink-0" />
+                </button>
               )}
             </div>
           </div>
+        </div>
 
-          {/* Filter Tab Status */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            {(
-              [
-                { id: "ALL", label: "Semua" },
-                { id: "STOK_ADA", label: "Stok > 0" },
-                { id: "STOK_MENIPIS", label: "Stok ≤ 5" },
-                { id: "STOK_HABIS", label: "Stok Habis" },
-                { id: "NAIK", label: "Harga Naik" },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setFilterMode(tab.id);
-                }}
-                className={`px-3 py-1.5 rounded-lg font-bold text-[11px] whitespace-nowrap border transition ${
-                  filterMode === tab.id
-                    ? "bg-blue-600 text-white border-blue-600"
-                    : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+        {/* 4 Kartu KPI Ringkasan Stok & Nilai Rupiah */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+          <div className="bg-white rounded-2xl border border-blue-100 p-3 shadow-xs flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[11px] font-semibold text-slate-500">
+                Total Barang Aktif
+              </div>
+              <div className="font-mono text-base sm:text-lg font-extrabold text-blue-700 mt-0.5">
+                {stockSummary.totalBarang.toLocaleString("id-ID")}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <FiBox className="w-4 h-4" />
+            </div>
+          </div>
 
-            {selectedSupplier && (
-              <button
-                type="button"
-                onClick={handleClearSupplier}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-bold text-[11px] whitespace-nowrap bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 max-w-[220px]"
-              >
-                <span className="truncate">
-                  Sup: {getSupplierNameOnly(selectedSupplier)}
-                </span>
-                <FiX className="w-3 h-3 shrink-0" />
-              </button>
-            )}
+          <div className="bg-white rounded-2xl border border-indigo-100 p-3 shadow-xs flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[11px] font-semibold text-slate-500">
+                Total Qty Stok
+              </div>
+              <div className="font-mono text-base sm:text-lg font-extrabold text-indigo-700 mt-0.5">
+                {stockSummary.totalQtyStok.toLocaleString("id-ID")}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              <FiLayers className="w-4 h-4" />
+            </div>
+          </div>
+
+          <div className="col-span-2 lg:col-span-1 bg-emerald-50/80 rounded-2xl border border-emerald-200 p-3 shadow-xs flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[11px] font-bold text-emerald-700">
+                Total Nilai Stok (HPP)
+              </div>
+              <div className="font-mono text-base sm:text-lg font-extrabold text-emerald-700 mt-0.5 truncate">
+                {formatRupiah(stockSummary.totalNilaiHpp)}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+              <FiDollarSign className="w-4 h-4" />
+            </div>
+          </div>
+
+          <div className="col-span-2 lg:col-span-1 bg-white rounded-2xl border border-rose-100 p-3 shadow-xs flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[11px] font-semibold text-slate-500">
+                Stok Habis (0)
+              </div>
+              <div className="font-mono text-base sm:text-lg font-extrabold text-rose-600 mt-0.5">
+                {stockSummary.totalStokHabis.toLocaleString("id-ID")}
+              </div>
+            </div>
+            <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+              <FiAlertCircle className="w-4 h-4" />
+            </div>
           </div>
         </div>
 
         {errorMsg && (
-          <div className="mb-3 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 flex items-center gap-2">
+          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 flex items-center gap-2">
             <FiAlertCircle className="w-4 h-4 shrink-0" />
             <span>{errorMsg}</span>
           </div>
         )}
 
         {loading && items.length === 0 ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-slate-500">
+          <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-500 shadow-xs">
             Memuat daftar detail barang aktif...
           </div>
         ) : visibleItems.length === 0 ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-slate-500">
+          <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-500 shadow-xs">
             Tidak ada barang aktif yang cocok dengan pencarian.
           </div>
         ) : (
           <>
-            {/* Tampilan Tabel untuk PC / Tablet */}
-            <div className="hidden md:block bg-white rounded-xl border border-slate-200 shadow-xs overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold">
-                    <th className="p-2.5 w-12 text-center">Foto</th>
-                    <th className="p-2.5 min-w-[200px]">
-                      Nama Barang &amp; Barcode
-                    </th>
-                    <th className="p-2.5 min-w-[150px]">Supplier</th>
-                    <th className="p-2.5 text-center">Sat</th>
-                    <th className="p-2.5 text-center">Stok</th>
-                    <th className="p-2.5 text-right">HPP</th>
-                    <th className="p-2.5 text-right">HPP Beli</th>
-                    <th className="p-2.5 text-right">H. Anggota</th>
-                    <th className="p-2.5 text-right">H. Boman</th>
-                    <th className="p-2.5 text-center">Ket</th>
-                    <th className="p-2.5 text-center">Tgl Beli</th>
-                    <th className="p-2.5 text-center">Tgl Jual</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {visibleItems.map((item, idx) => {
-                    const imgUrl = getImageUrl(item.gambar);
-                    const stok = Number(item.stok_akhir ?? 0);
-                    const ket = String(item.Ket ?? item.ket ?? "-").trim();
-                    const barcode = String(
-                      item.Barcode ?? item.barcode ?? "-"
-                    ).trim();
-                    const supDisplay = getSupplierNameOnly(item.kd_sp);
-                    return (
-                      <tr
-                        key={`${item.kd_br || item.nama}-${idx}`}
-                        onClick={() => setSelectedItem(item)}
-                        className="hover:bg-blue-50/60 cursor-pointer transition"
-                      >
-                        <td className="p-2 text-center">
-                          {imgUrl ? (
-                            <img
-                              src={imgUrl}
-                              alt={item.nama}
-                              loading="lazy"
-                              className="w-10 h-10 object-cover rounded-lg border border-slate-200 mx-auto"
-                              onError={(e) => {
-                                (
-                                  e.currentTarget as HTMLImageElement
-                                ).style.display = "none";
-                              }}
-                            />
-                          ) : (
-                            <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
-                              <FiPackage className="w-4 h-4" />
-                            </div>
-                          )}
-                        </td>
-                        <td className="p-2.5">
-                          <div className="font-bold text-slate-800">
-                            {item.nama}
-                          </div>
-                          <div className="text-[11px] text-slate-500 font-mono">
-                            Barcode: {barcode || "-"}
-                          </div>
-                        </td>
-                        <td
-                          className="p-2.5 font-semibold text-slate-700 max-w-[190px] truncate"
-                          title={supDisplay}
+            {/* Tampilan Tabel untuk PC / Tablet dengan Header Sticky */}
+            <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="overflow-auto max-h-[66vh]">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700 shadow-xs">
+                    <tr className="border-b border-slate-300 font-bold">
+                      <th className="p-2.5 w-12 text-center bg-slate-100">
+                        Foto
+                      </th>
+                      <th className="p-2.5 min-w-[210px] bg-slate-100">
+                        Nama Barang &amp; Barcode
+                      </th>
+                      <th className="p-2.5 min-w-[150px] bg-slate-100">
+                        Supplier
+                      </th>
+                      <th className="p-2.5 text-center bg-slate-100">Sat</th>
+                      <th className="p-2.5 text-center bg-slate-100">Stok</th>
+                      <th className="p-2.5 text-right bg-slate-100">HPP</th>
+                      <th className="p-2.5 text-right bg-slate-100">
+                        HPP Beli
+                      </th>
+                      <th className="p-2.5 text-right bg-slate-100">
+                        H. Anggota
+                      </th>
+                      <th className="p-2.5 text-right bg-slate-100">
+                        H. Boman
+                      </th>
+                      <th className="p-2.5 text-right bg-emerald-50 text-emerald-800 whitespace-nowrap">
+                        Nilai Stok
+                      </th>
+                      <th className="p-2.5 text-center bg-slate-100">Ket</th>
+                      <th className="p-2.5 text-center bg-slate-100 whitespace-nowrap">
+                        Tgl Beli
+                      </th>
+                      <th className="p-2.5 text-center bg-slate-100 whitespace-nowrap">
+                        Tgl Jual
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {visibleItems.map((item, idx) => {
+                      const imgUrl = getImageUrl(item.gambar);
+                      const stok = Number(item.stok_akhir ?? 0);
+                      const hppDipakai = getBarangHpp(item);
+                      const nilaiStok = getStockValueRp(item);
+                      const ket = String(item.Ket ?? item.ket ?? "-").trim();
+                      const barcode = String(
+                        item.Barcode ?? item.barcode ?? "-"
+                      ).trim();
+                      const supDisplay = getSupplierNameOnly(item.kd_sp);
+                      return (
+                        <tr
+                          key={`${item.kd_br || item.nama}-${idx}`}
+                          onClick={() => setSelectedItem(item)}
+                          className="hover:bg-blue-50/60 cursor-pointer transition"
                         >
-                          {supDisplay}
-                        </td>
-                        <td className="p-2.5 text-center uppercase text-slate-600">
-                          {item.satuan || "-"}
-                        </td>
-                        <td className="p-2.5 text-center">
-                          <span
-                            className={`px-2 py-0.5 rounded-full font-bold font-mono text-[11px] ${
-                              stok > 5
-                                ? "bg-emerald-100 text-emerald-700"
-                                : stok > 0
-                                ? "bg-amber-100 text-amber-800"
-                                : "bg-red-100 text-red-700"
-                            }`}
+                          <td className="p-2 text-center">
+                            {imgUrl ? (
+                              <img
+                                src={imgUrl}
+                                alt={item.nama}
+                                loading="lazy"
+                                className="w-10 h-10 object-cover rounded-lg border border-slate-200 mx-auto"
+                                onError={(e) => {
+                                  (
+                                    e.currentTarget as HTMLImageElement
+                                  ).style.display = "none";
+                                }}
+                              />
+                            ) : (
+                              <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                                <FiPackage className="w-4 h-4" />
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-2.5">
+                            <div className="font-bold text-slate-800">
+                              {item.nama}
+                            </div>
+                            <div className="text-[11px] text-slate-500 font-mono">
+                              Barcode: {barcode || "-"}
+                            </div>
+                          </td>
+                          <td
+                            className="p-2.5 font-semibold text-slate-700 max-w-[190px] truncate"
+                            title={supDisplay}
                           >
-                            {stok}
-                          </span>
-                        </td>
-                        <td className="p-2.5 text-right font-mono text-slate-700">
-                          {formatRupiah(item.hpp)}
-                        </td>
-                        <td className="p-2.5 text-right font-mono text-slate-600">
-                          {formatRupiah(item.hpp_beli)}
-                        </td>
-                        <td className="p-2.5 text-right font-mono font-bold text-blue-700">
-                          {formatRupiah(item.h_anggota)}
-                        </td>
-                        <td className="p-2.5 text-right font-mono text-slate-700">
-                          {formatRupiah(item.h_boman)}
-                        </td>
-                        <td className="p-2.5 text-center">
-                          {ket && ket !== "-" ? (
+                            {supDisplay}
+                          </td>
+                          <td className="p-2.5 text-center uppercase text-slate-600">
+                            {item.satuan || "-"}
+                          </td>
+                          <td className="p-2.5 text-center">
                             <span
-                              className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${
-                                ket.toUpperCase().includes("NAIK")
+                              className={`px-2 py-0.5 rounded-full font-bold font-mono text-[11px] ${
+                                stok > 5
+                                  ? "bg-emerald-100 text-emerald-700"
+                                  : stok > 0
                                   ? "bg-amber-100 text-amber-800"
-                                  : "bg-slate-100 text-slate-700"
+                                  : "bg-red-100 text-red-700"
                               }`}
                             >
-                              {ket}
+                              {stok}
                             </span>
-                          ) : (
-                            "-"
-                          )}
-                        </td>
-                        <td className="p-2.5 text-center font-mono text-[11px] text-slate-600 whitespace-nowrap">
-                          {formatDateDDMMYYYY(item.tgl_beli)}
-                        </td>
-                        <td className="p-2.5 text-center font-mono text-[11px] text-slate-600 whitespace-nowrap">
-                          {formatDateDDMMYYYY(item.tgl_jual)}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                          </td>
+                          <td className="p-2.5 text-right font-mono font-bold text-slate-800 whitespace-nowrap">
+                            {formatRupiah(hppDipakai)}
+                          </td>
+                          <td className="p-2.5 text-right font-mono text-slate-600 whitespace-nowrap">
+                            {formatRupiah(item.hpp_beli)}
+                          </td>
+                          <td className="p-2.5 text-right font-mono font-bold text-blue-700 whitespace-nowrap">
+                            {formatRupiah(item.h_anggota)}
+                          </td>
+                          <td className="p-2.5 text-right font-mono text-slate-700 whitespace-nowrap">
+                            {formatRupiah(item.h_boman)}
+                          </td>
+                          <td className="p-2.5 text-right font-mono font-extrabold text-emerald-700 bg-emerald-50/40 whitespace-nowrap">
+                            {formatRupiah(nilaiStok)}
+                          </td>
+                          <td className="p-2.5 text-center">
+                            {ket && ket !== "-" ? (
+                              <span
+                                className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${getKetBadgeClass(
+                                  ket
+                                )}`}
+                              >
+                                {ket}
+                              </span>
+                            ) : (
+                              "-"
+                            )}
+                          </td>
+                          <td className="p-2.5 text-center font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                            {formatDateDDMMYYYY(item.tgl_beli)}
+                          </td>
+                          <td className="p-2.5 text-center font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                            {formatDateDDMMYYYY(item.tgl_jual)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             {/* Tampilan Kartu Ringkas untuk HP */}
@@ -1143,6 +1294,8 @@ export default function DetailBarangPage() {
               {visibleItems.map((item, idx) => {
                 const imgUrl = getImageUrl(item.gambar);
                 const stok = Number(item.stok_akhir ?? 0);
+                const hppDipakai = getBarangHpp(item);
+                const nilaiStok = getStockValueRp(item);
                 const ket = String(item.Ket ?? item.ket ?? "").trim();
                 const barcode = String(
                   item.Barcode ?? item.barcode ?? "-"
@@ -1179,11 +1332,9 @@ export default function DetailBarangPage() {
                         </h3>
                         {ket && ket !== "-" && (
                           <span
-                            className={`px-1.5 py-0.5 rounded font-bold text-[10px] shrink-0 ${
-                              ket.toUpperCase().includes("NAIK")
-                                ? "bg-amber-100 text-amber-800"
-                                : "bg-slate-100 text-slate-700"
-                            }`}
+                            className={`px-1.5 py-0.5 rounded font-bold text-[10px] shrink-0 ${getKetBadgeClass(
+                              ket
+                            )}`}
                           >
                             {ket}
                           </span>
@@ -1200,7 +1351,7 @@ export default function DetailBarangPage() {
                         <div className="text-[11px]">
                           <span className="text-slate-500">HPP: </span>
                           <span className="font-mono font-bold text-slate-700">
-                            {formatRupiah(item.hpp)}
+                            {formatRupiah(hppDipakai)}
                           </span>
                           <span className="text-slate-400 mx-1">|</span>
                           <span className="font-mono font-bold text-blue-700">
@@ -1219,6 +1370,15 @@ export default function DetailBarangPage() {
                           Stok: {stok}
                         </span>
                       </div>
+
+                      <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px]">
+                        <span className="text-slate-500 font-medium">
+                          Nilai Stok (HPP)
+                        </span>
+                        <span className="font-mono font-extrabold text-emerald-700">
+                          {formatRupiah(nilaiStok)}
+                        </span>
+                      </div>
                     </div>
                   </button>
                 );
@@ -1226,7 +1386,10 @@ export default function DetailBarangPage() {
             </div>
 
             {/* Sentinel Infinite Scroll */}
-            <div ref={loadMoreRef} className="py-5 text-center text-[11px] text-slate-500">
+            <div
+              ref={loadMoreRef}
+              className="py-5 text-center text-[11px] text-slate-500"
+            >
               {hasMore
                 ? `Scroll ke bawah untuk memuat 20 barang berikutnya... (${visibleItems.length}/${filteredItems.length})`
                 : syncingMore
@@ -1292,7 +1455,7 @@ export default function DetailBarangPage() {
                 </div>
               </div>
 
-              {/* Status & Stok Utama */}
+              {/* Status & Stok Utama + Nilai Rupiah Stok */}
               <div className="grid grid-cols-3 gap-2 p-3 bg-gradient-to-br from-emerald-50 to-emerald-100/50 rounded-xl border border-emerald-200">
                 <div>
                   <div className="text-[10px] text-emerald-700 font-semibold uppercase">
@@ -1318,22 +1481,25 @@ export default function DetailBarangPage() {
                 </div>
                 <div>
                   <div className="text-[10px] text-emerald-700 font-semibold uppercase">
-                    Status
+                    Nilai Stok
                   </div>
-                  <div className="font-bold text-emerald-900 mt-1">
-                    <span className="inline-block px-2 py-0.5 rounded-md bg-emerald-200 text-emerald-900 text-[10px] font-bold">
-                      Aktif
-                    </span>
+                  <div className="font-mono font-extrabold text-emerald-900 text-xs sm:text-sm mt-1.5 break-words">
+                    {formatRupiah(getStockValueRp(selectedItem))}
+                  </div>
+                  <div className="text-[10px] text-emerald-700 mt-0.5">
+                    Stok × HPP
                   </div>
                 </div>
               </div>
 
               {/* Harga Section */}
               <div className="grid grid-cols-2 gap-2">
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                  <div className="text-[11px] text-slate-500">HPP</div>
-                  <div className="font-bold font-mono text-slate-800 mt-0.5">
-                    {formatRupiah(selectedItem.hpp)}
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <div className="text-[11px] text-emerald-700 font-semibold">
+                    HPP
+                  </div>
+                  <div className="font-bold font-mono text-emerald-800 mt-0.5">
+                    {formatRupiah(getBarangHpp(selectedItem))}
                   </div>
                 </div>
                 <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
