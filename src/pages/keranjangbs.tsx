@@ -19,6 +19,12 @@ import {
   FiAlertCircle,
 } from "react-icons/fi";
 import { useCartStoreBS } from "@/store/cartStoreBS";
+import { SaveProgress, SavingOverlay } from "@/components/CartItemList";
+import {
+  saveBSDetails,
+  readJsonSafe,
+  serverErrorMessage,
+} from "@/utils/poDetails";
 import {
   fetchAdminWA,
   buildWhatsAppUrl,
@@ -47,6 +53,7 @@ export default function KeranjangBSPage() {
   const [authChecked, setAuthChecked] = useState(false);
   const [keterangan, setKeterangan] = useState("");
   const [loading, setLoading] = useState(false);
+  const [saveProgress, setSaveProgress] = useState<SaveProgress | null>(null);
   const [adminWA, setAdminWA] = useState("");
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -111,14 +118,14 @@ export default function KeranjangBSPage() {
 
         setCustomerInfo({
           nama: savedUser?.name || savedUser?.nama || "CUSTOMER",
-          alamat: savedUser?.alamat || "JL. Cemara 34",
-          kota: savedUser?.kota || "MATARAM",
+          alamat: savedUser?.alamat || "-",
+          kota: savedUser?.kota || "-",
           telepon: savedUser?.telepon || savedUser?.hp || "-",
           kontak: savedUser?.kontak || "-",
           dept: savedUser?.dept || "UTM",
           user: savedUser?.username || "ADMIN",
           kd_cus:
-            savedUser?.kd_cus || localKdCus || savedUser?.username || "A135",
+            savedUser?.kd_cus || localKdCus || savedUser?.username || "",
         });
       }
     } catch (err) {
@@ -193,8 +200,16 @@ export default function KeranjangBSPage() {
       return;
     }
 
+    const activeKdCus = String(customerInfo.kd_cus || "").trim();
+    if (!activeKdCus) {
+      setErrorMsg("Kode pelanggan (kd_cus) tidak ditemukan. Silakan login ulang.");
+      return;
+    }
+
+    setSaveProgress(null);
     setLoading(true);
-    const activeKdCus = String(customerInfo.kd_cus || "A135").trim();
+    // Terisi selama header sudah tersimpan tetapi rinciannya belum
+    let headerTanpaRincian: string | number | null = null;
 
     try {
       const today = getLocalDateYYYYMMDD();
@@ -219,18 +234,20 @@ export default function KeranjangBSPage() {
         body: JSON.stringify(headerPayload),
       });
 
-      const resultHeader = await resHeader.json();
-      if (!resHeader.ok || (resultHeader.success !== undefined && !resultHeader.success)) {
-        throw new Error(resultHeader.message || "Gagal membuat Header BS Cus");
+      const resultHeader = await readJsonSafe(resHeader);
+      if (!resHeader.ok || resultHeader?.success === false) {
+        throw new Error(
+          serverErrorMessage(resHeader, resultHeader, "Gagal membuat nomor transaksi BS")
+        );
       }
 
       const createdKdTran = extractKdTranBS(resultHeader);
       if (!createdKdTran) {
         throw new Error("Nomor transaksi BS (kd_tran) tidak ditemukan dari server.");
       }
+      headerTanpaRincian = createdKdTran;
 
-      const bulkPayload = {
-        items: items.map((item: any, index: number) => {
+      const detailRows = items.map((item: any, index: number) => {
           const product = item.product || item;
           const price = getValidPrice(item, product);
           const qty = item.quantity || item.qty || 1;
@@ -247,25 +264,18 @@ export default function KeranjangBSPage() {
             subtotal: Math.round(price * qty),
             CEK: "OK",
           };
-        }),
-      };
+        });
 
-      const resDetail = await fetch(getEndpoint("detail-bs-cus/bulk"), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(bulkPayload),
+      await saveBSDetails({
+        apiUrl,
+        token,
+        rows: detailRows,
+        names: items.map((item: any) =>
+          String((item.product || item).nama || item.kd_bs || "")
+        ),
+        onProgress: (saved, total) => setSaveProgress({ saved, total }),
       });
-
-      const resultDetail = await resDetail.json();
-      if (!resDetail.ok || (resultDetail.success !== undefined && !resultDetail.success)) {
-        throw new Error(
-          resultDetail.message || "Gagal menyimpan rincian pesanan BS"
-        );
-      }
+      headerTanpaRincian = null;
 
       const waMessage = [
         "*INFO PESANAN BARANG SISA (BS)*",
@@ -293,7 +303,13 @@ export default function KeranjangBSPage() {
 
       window.open(waUrl, "_blank", "noopener,noreferrer");
     } catch (err: any) {
-      setErrorMsg(err.message || "Terjadi kesalahan koneksi saat menyimpan pesanan BS.");
+      const reason =
+        err.message || "Terjadi kesalahan koneksi saat menyimpan pesanan BS.";
+      setErrorMsg(
+        headerTanpaRincian
+          ? `${reason} Transaksi BS #${headerTanpaRincian} terlanjur terbentuk tanpa rincian lengkap. Jangan kirim ulang dulu, minta Admin mengecek transaksi #${headerTanpaRincian}.`
+          : reason
+      );
     } finally {
       setLoading(false);
     }
@@ -314,6 +330,7 @@ export default function KeranjangBSPage() {
       <Head>
         <title>Keranjang BS - Naripo</title>
       </Head>
+      {loading && <SavingOverlay progress={saveProgress} />}
 
       <div className="w-full max-w-7xl mx-auto px-2.5 sm:px-4 py-3 sm:py-5 min-h-screen text-xs">
         <div className="flex items-center justify-between gap-2 bg-slate-100 border border-slate-200 rounded-t-2xl px-3 py-2.5">
@@ -385,7 +402,7 @@ export default function KeranjangBSPage() {
                     Kode Cus:
                   </span>
                   <span className="font-mono font-bold text-blue-600">
-                    {customerInfo.kd_cus || "A135"}
+                    {customerInfo.kd_cus || "-"}
                   </span>
                 </div>
               </div>

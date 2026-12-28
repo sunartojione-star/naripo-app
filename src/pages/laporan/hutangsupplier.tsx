@@ -1,510 +1,163 @@
-"use client";
-
-import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/router";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import Head from "next/head";
+import Link from "next/link";
+import { FiChevronRight, FiTruck } from "react-icons/fi";
 import Layout from "@/components/Layout";
 import {
-  FiArrowLeft,
-  FiCalendar,
-  FiChevronLeft,
-  FiChevronRight,
-  FiDollarSign,
-  FiEye,
-  FiFileText,
-  FiSearch,
-  FiTruck,
-} from "react-icons/fi";
+  AccessCheck,
+  Chips,
+  EmptyBox,
+  Pager,
+  ReportBody,
+  ReportHeader,
+  SearchBox,
+  StatCard,
+} from "@/components/ReportParts";
+import { useReport, useStaffAccess } from "@/hooks/useReport";
+import { formatAmount, formatDMY, toNumber } from "@/utils/reportFormat";
 
-const formatAmount = (value: unknown) => {
-  if (value === null || value === undefined || value === "") return "-";
-  const amount = Number(value);
-  return Number.isFinite(amount)
-    ? `Rp ${amount.toLocaleString("id-ID")}`
-    : String(value);
-};
+const PER_PAGE = 50;
+type Sort = "besar" | "nama";
 
 export default function HutangSupplierPage() {
-  const router = useRouter();
-  const [authChecked, setAuthChecked] = useState<boolean>(false);
-  const [reports, setReports] = useState<any[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState<string>("");
+  const allowed = useStaffAccess();
+  const report = useReport(allowed ? "/lap-hutang" : null);
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<Sort>("besar");
+  const [page, setPage] = useState(1);
+  const query = useDeferredValue(search.trim().toLowerCase());
 
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [itemsPerPage, setItemsPerPage] = useState<number>(40);
+  const rows = useMemo(() => {
+    const list = (report.data || []).filter(
+      (item) =>
+        !query ||
+        [item.nama, item.kd_sp].some((v) =>
+          String(v || "").toLowerCase().includes(query)
+        )
+    );
+    return list.sort((a, b) =>
+      sort === "besar"
+        ? toNumber(b.saldo_piutang) - toNumber(a.saldo_piutang)
+        : String(a.nama || "").localeCompare(String(b.nama || ""), "id")
+    );
+  }, [report.data, query, sort]);
 
-  useEffect(() => {
-    const token =
-      localStorage.getItem("token") || localStorage.getItem("auth_token");
-    if (!token) {
-      router.replace("/login");
-      return;
-    }
+  const total = useMemo(
+    () => rows.reduce((sum, item) => sum + toNumber(item.saldo_piutang), 0),
+    [rows]
+  );
 
-    try {
-      const storedUser = localStorage.getItem("user");
-      if (storedUser) {
-        const u = JSON.parse(storedUser);
-        const role = String(u.role || u.Hak || u.level_user || "")
-          .trim()
-          .toLowerCase();
+  useEffect(() => setPage(1), [query, sort]);
 
-        if (role === "karyawan") {
-          router.replace("/opname");
-          return;
-        }
-
-        const isAllowed =
-          role === "admin" ||
-          role === "pengurus" ||
-          role === "super admin" ||
-          role === "superadmin" ||
-          role === "kasir" ||
-          Number(u.level_user) === 1 ||
-          u.is_admin === true ||
-          u.is_admin === 1;
-
-        if (!isAllowed) {
-          router.replace("/");
-          return;
-        }
-      }
-    } catch (e) {
-      console.error("Gagal membaca data user:", e);
-    }
-
-    setAuthChecked(true);
-    fetchHutangSupplier();
-  }, [router]);
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, itemsPerPage]);
-
-  const fetchHutangSupplier = async () => {
-    setLoading(true);
-    setError(null);
-
-    const token =
-      localStorage.getItem("token") || localStorage.getItem("auth_token");
-    if (!token) {
-      router.replace("/login");
-      setLoading(false);
-      return;
-    }
-
-    const baseUrl = (
-      process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api"
-    ).replace(/\/$/, "");
-
-    try {
-      const res = await fetch(`${baseUrl}/lap-hutang`, {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/json",
-        },
-      });
-
-      if (res.status === 401) {
-        router.replace("/login");
-        return;
-      }
-
-      const result = await res.json().catch(() => null);
-      if (!res.ok || result?.success === false) {
-        throw new Error(
-          result?.message || "Gagal memproses data hutang supplier"
-        );
-      }
-
-      const data = result?.data ?? result;
-      if (!Array.isArray(data)) {
-        throw new Error("Format data hutang supplier tidak sesuai");
-      }
-
-      setReports(data);
-    } catch (err) {
-      console.error("Error memproses hutang supplier:", err);
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Terjadi kesalahan saat memproses data hutang supplier"
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Filter pencarian berdasarkan nama supplier
-  const filteredReports = useMemo(() => {
-    return reports.filter((item) => {
-      if (!searchQuery) return true;
-      const query = searchQuery.toLowerCase();
-      const nama = String(item.nama || "").toLowerCase();
-      return nama.includes(query);
-    });
-  }, [reports, searchQuery]);
-
-  // Hitung Grand Total untuk saldo hutang supplier
-  const grandTotalHutang = useMemo(() => {
-    return filteredReports.reduce((sum, item) => {
-      const val = Number(item.saldo_piutang);
-      return sum + (Number.isFinite(val) ? val : 0);
-    }, 0);
-  }, [filteredReports]);
-
-  const totalPages = Math.ceil(filteredReports.length / itemsPerPage) || 1;
-  const paginatedReports = useMemo(() => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    return filteredReports.slice(startIndex, startIndex + itemsPerPage);
-  }, [filteredReports, currentPage, itemsPerPage]);
-
-  if (!authChecked) {
+  if (!allowed) {
     return (
       <Layout>
-        <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">
-          Memeriksa hak akses...
-        </div>
+        <AccessCheck />
       </Layout>
     );
   }
+
+  const ready = report.data !== null;
+  const totalPages = Math.ceil(rows.length / PER_PAGE) || 1;
+  const current = Math.min(page, totalPages);
+  const start = (current - 1) * PER_PAGE;
 
   return (
     <Layout>
       <Head>
         <title>Hutang Supplier - Naripo</title>
       </Head>
-
-      <div className="min-h-screen bg-slate-50/70 px-2.5 pt-2.5 pb-20 sm:px-4 sm:py-6">
-        <div className="w-full max-w-none space-y-3 sm:space-y-4">
-          {/* Header & Ringkasan Total */}
+      <div className="min-h-screen bg-slate-50/70 px-2.5 pb-20 pt-2.5 sm:px-4 sm:py-6">
+        <div className="space-y-3 sm:space-y-4">
           <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-md">
-            <div className="flex items-start justify-between gap-2 bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 px-3.5 py-3.5 text-white sm:items-center sm:p-5">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/15 sm:h-10 sm:w-10">
-                  <FiFileText className="h-5 w-5 text-white" />
-                </div>
-                <div className="min-w-0">
-                  <h1 className="text-sm font-extrabold leading-tight sm:text-lg">
-                    Laporan Saldo Hutang Supplier
-                  </h1>
-                  <p className="text-[11px] text-blue-100 leading-snug">
-                    Daftar saldo transaksi dan rincian hutang supplier aktif
-                  </p>
-                </div>
+            <ReportHeader
+              icon={<FiTruck className="h-5 w-5" />}
+              title="Hutang Supplier"
+              subtitle="Sisa hutang ke tiap supplier. Pilih supplier untuk melihat fakturnya."
+              busy={report.busy}
+              onReload={report.reload}
+            />
+            <div className="space-y-3 p-3 sm:p-5">
+              <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                <StatCard
+                  label={`Total Hutang${query ? " (hasil cari)" : ""}`}
+                  value={ready ? formatAmount(total) : "-"}
+                  tone="rose"
+                />
+                <StatCard
+                  label="Jumlah Supplier"
+                  value={ready ? rows.length.toLocaleString("id-ID") : "-"}
+                />
               </div>
-
-              <button
-                type="button"
-                onClick={() => router.back()}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-1.5 text-[11px] font-semibold text-blue-100 transition hover:bg-white/25 hover:text-white"
-              >
-                <FiArrowLeft className="h-3.5 w-3.5" />
-                <span>Kembali</span>
-              </button>
-            </div>
-
-            <div className="p-3 sm:p-5">
-              {/* Kotak Ringkasan Atas (Total Supplier & Total Seluruh Hutang Supplier) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
-                <div className="flex items-center justify-between sm:justify-start gap-2.5 rounded-xl border border-blue-100 bg-blue-50/60 px-3.5 py-2.5 sm:px-4 sm:py-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-100 text-blue-600 sm:h-9 sm:w-9">
-                      <FiTruck className="h-4 w-4 sm:h-5 sm:w-5" />
-                    </div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600 sm:hidden">
-                      Total Supplier
-                    </p>
-                  </div>
-                  <div className="text-right sm:text-left">
-                    <p className="hidden sm:block text-xs font-semibold uppercase tracking-wide text-slate-500">
-                      Total Supplier
-                    </p>
-                    <p className="text-sm font-extrabold text-slate-800 sm:text-lg">
-                      {filteredReports.length}{" "}
-                      <span className="text-[11px] font-medium text-slate-500">
-                        supplier
-                      </span>
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between sm:justify-start gap-2.5 rounded-xl border border-rose-100 bg-rose-50/70 px-3.5 py-2.5 sm:px-4 sm:py-3">
-                  <div className="flex items-center gap-2.5">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-100 text-rose-600 sm:h-9 sm:w-9">
-                      <FiDollarSign className="h-4 w-4 sm:h-5 sm:w-5" />
-                    </div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600 sm:hidden">
-                      Total Hutang Supplier
-                    </p>
-                  </div>
-                  <div className="text-right sm:text-left">
-                    <p className="hidden sm:block text-xs font-semibold uppercase tracking-wide text-slate-500">
-                      Total Hutang Supplier
-                    </p>
-                    <p className="font-mono text-sm font-extrabold text-rose-600 sm:text-lg">
-                      {formatAmount(grandTotalHutang)}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Pencarian Sticky (Tetap Tampil Rapi Saat Scroll) */}
-          <div className="sticky top-14 sm:top-16 z-20 rounded-2xl border border-slate-200/80 bg-white/95 backdrop-blur-sm p-2.5 sm:p-3 shadow-sm">
-            <div className="relative w-full">
-              <span className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-slate-400">
-                <FiSearch className="h-4 w-4" />
-              </span>
-              <input
-                type="text"
-                placeholder="Cari nama supplier..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-8 py-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500 sm:text-sm"
+              <SearchBox
+                value={search}
+                onChange={setSearch}
+                placeholder="Cari nama atau kode supplier"
               />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute inset-y-0 right-0 flex items-center pr-3 text-xs font-bold text-slate-400 hover:text-slate-600"
-                  title="Hapus pencarian"
-                >
-                  ✕
-                </button>
-              )}
+              <Chips
+                value={sort}
+                onChange={setSort}
+                options={[
+                  { id: "besar", label: "Hutang terbesar" },
+                  { id: "nama", label: "Nama A–Z" },
+                ]}
+              />
             </div>
           </div>
 
-          {loading ? (
-            <div className="rounded-2xl border border-slate-100 bg-white p-8 text-center shadow-sm">
-              <div className="mx-auto mb-2 h-8 w-8 animate-spin rounded-full border-b-2 border-blue-600" />
-              <p className="text-xs text-gray-500 sm:text-sm">
-                Memproses data hutang supplier...
-              </p>
-            </div>
-          ) : error ? (
-            <div className="rounded-2xl border border-red-100 bg-red-50 p-6 text-center text-red-600">
-              <p className="mb-3 text-xs sm:text-sm">{error}</p>
-              <button
-                type="button"
-                onClick={fetchHutangSupplier}
-                className="rounded-lg bg-red-600 px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700"
-              >
-                Coba Lagi
-              </button>
-            </div>
-          ) : filteredReports.length === 0 ? (
-            <div className="rounded-2xl border border-slate-100 bg-white p-8 text-center shadow-sm">
-              <p className="text-xs text-gray-500 sm:text-sm">
-                Tidak ada data hutang supplier yang ditemukan.
-              </p>
-            </div>
-          ) : (
-            <>
-              {/* TAMPILAN HP: Daftar Kartu Kompak (Tidak Terpotong) */}
-              <div className="space-y-2 md:hidden">
-                {paginatedReports.map((item, index) => {
-                  const absoluteIndex =
-                    (currentPage - 1) * itemsPerPage + index + 1;
-                  return (
-                    <div
-                      key={`${item.kd_sp}-${index}`}
-                      className="rounded-xl border border-slate-100 bg-white p-3 shadow-xs space-y-2"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-1.5 min-w-0">
-                          <span className="shrink-0 text-[11px] font-bold text-slate-400 mt-0.5">
-                            {absoluteIndex}.
-                          </span>
-                          <h3 className="text-xs font-bold text-slate-800 leading-snug break-words">
-                            {item.nama || "-"}
-                          </h3>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            router.push(
-                              `/laporan/hutang-supplier-detail?kd_sp=${encodeURIComponent(item.kd_sp)}`
-                            )
-                          }
-                          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-blue-700 active:scale-95"
-                          title="Lihat Detail Faktur"
+          <ReportBody report={report}>
+            {() =>
+              rows.length === 0 ? (
+                <EmptyBox>
+                  {query
+                    ? `Supplier "${search}" tidak ditemukan.`
+                    : "Belum ada hutang supplier."}
+                </EmptyBox>
+              ) : (
+                <>
+                  <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                    {rows.slice(start, start + PER_PAGE).map((item, index) => (
+                      <li key={`${item.kd_sp}-${index}`}>
+                        <Link
+                          href={{
+                            pathname: "/laporan/hutang-supplier-detail",
+                            query: {
+                              kd_sp: String(item.kd_sp ?? ""),
+                              nama: String(item.nama || "").trim(),
+                            },
+                          }}
+                          prefetch={index === 0 ? undefined : false}
+                          className="flex items-center gap-3 px-3.5 py-3 transition hover:bg-blue-50/60 active:bg-blue-50"
                         >
-                          <FiEye className="h-3 w-3" />
-                          <span>Detail</span>
-                        </button>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
-                        <div className="flex items-center gap-1 text-[11px] text-slate-500">
-                          <FiCalendar className="h-3 w-3 shrink-0 text-slate-400" />
-                          <span>Tgl Akhir:</span>
-                          <span className="font-mono text-slate-700">
-                            {String(item.tgl_akhir || "-").slice(0, 10)}
+                          <span className="w-6 shrink-0 text-[11px] text-slate-400">
+                            {start + index + 1}
                           </span>
-                        </div>
-
-                        <div className="shrink-0 text-right">
-                          <div className="text-[10px] text-slate-400">
-                            Saldo Hutang
-                          </div>
-                          <div className="font-mono text-xs font-extrabold text-rose-600">
+                          <span className="min-w-0 flex-1">
+                            <span className="block break-words text-xs font-bold text-slate-800 sm:text-sm">
+                              {item.nama || item.kd_sp || "-"}
+                            </span>
+                            <span className="block text-[11px] text-slate-500">
+                              Transaksi terakhir {formatDMY(item.tgl_akhir)}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-xs font-extrabold tabular-nums text-rose-600 sm:text-sm">
                             {formatAmount(item.saldo_piutang)}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {/* Kartu Grand Total di Bawah Daftar (HP) */}
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-100 px-3.5 py-3 font-bold text-slate-900">
-                  <span className="text-xs">GRAND TOTAL SALDO HUTANG</span>
-                  <span className="font-mono text-sm text-rose-600">
-                    {formatAmount(grandTotalHutang)}
-                  </span>
-                </div>
-              </div>
-
-              {/* TAMPILAN PC: Tabel Lengkap */}
-              <div className="hidden md:block overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-sm">
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-xs sm:text-sm">
-                    <thead className="border-b border-slate-200 bg-slate-100 text-slate-700">
-                      <tr>
-                        <th className="px-3 py-3 text-left font-bold w-12">
-                          No
-                        </th>
-                        <th className="px-3 py-3 text-left font-bold">
-                          Nama Supplier
-                        </th>
-                        <th className="px-3 py-3 text-center font-bold">
-                          Tgl Akhir
-                        </th>
-                        <th className="px-3 py-3 text-right font-bold">
-                          Saldo Hutang
-                        </th>
-                        <th className="px-3 py-3 text-center font-bold w-24">
-                          Aksi
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {paginatedReports.map((item, index) => {
-                        const absoluteIndex =
-                          (currentPage - 1) * itemsPerPage + index + 1;
-                        return (
-                          <tr
-                            key={`${item.kd_sp}-${index}`}
-                            className="hover:bg-blue-50/50"
-                          >
-                            <td className="px-3 py-3 text-slate-500">
-                              {absoluteIndex}
-                            </td>
-                            <td
-                              className="max-w-[320px] px-3 py-3 font-bold text-slate-800 truncate"
-                              title={item.nama}
-                            >
-                              {item.nama}
-                            </td>
-                            <td className="px-3 py-3 text-center text-slate-600 font-mono whitespace-nowrap">
-                              {String(item.tgl_akhir || "").slice(0, 10)}
-                            </td>
-                            <td className="px-3 py-3 text-right font-mono font-bold text-rose-600 whitespace-nowrap">
-                              {formatAmount(item.saldo_piutang)}
-                            </td>
-                            <td className="px-3 py-3 text-center">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  router.push(
-                                    `/laporan/hutang-supplier-detail?kd_sp=${encodeURIComponent(item.kd_sp)}`
-                                  )
-                                }
-                                className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-blue-700"
-                                title="Lihat Detail Faktur"
-                              >
-                                <FiEye className="h-3.5 w-3.5" />
-                                <span>Detail</span>
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                    <tfoot className="border-t-2 border-slate-300 bg-slate-50 font-bold text-slate-900">
-                      <tr>
-                        <td colSpan={3} className="px-3 py-3 text-left">
-                          GRAND TOTAL SALDO HUTANG
-                        </td>
-                        <td className="px-3 py-3 text-right font-mono text-rose-600 whitespace-nowrap">
-                          {formatAmount(grandTotalHutang)}
-                        </td>
-                        <td></td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
-              </div>
-
-              {/* Pagination */}
-              <div className="flex flex-col items-center justify-between gap-3 rounded-2xl border border-slate-100 bg-white p-3 shadow-sm sm:flex-row sm:p-4">
-                <div className="flex items-center gap-2 text-xs text-slate-600 sm:text-sm">
-                  <span>Tampilkan:</span>
-                  <select
-                    value={itemsPerPage}
-                    onChange={(event) =>
-                      setItemsPerPage(Number(event.target.value))
-                    }
-                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500 sm:text-sm"
-                  >
-                    <option value={10}>10</option>
-                    <option value={20}>20</option>
-                    <option value={40}>40</option>
-                    <option value={50}>50</option>
-                    <option value={100}>100</option>
-                  </select>
-                  <span>
-                    dari <strong>{filteredReports.length}</strong> data supplier
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCurrentPage((page) => Math.max(page - 1, 1))
-                    }
-                    disabled={currentPage === 1}
-                    className="rounded-lg border p-1.5 text-slate-600 transition hover:bg-slate-100 disabled:opacity-40 sm:p-2"
-                    title="Sebelumnya"
-                  >
-                    <FiChevronLeft className="h-4 w-4" />
-                  </button>
-                  <span className="px-2 text-xs font-semibold text-slate-700 sm:text-sm">
-                    Halaman {currentPage} dari {totalPages}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCurrentPage((page) => Math.min(page + 1, totalPages))
-                    }
-                    disabled={currentPage === totalPages}
-                    className="rounded-lg border p-1.5 text-slate-600 transition hover:bg-slate-100 disabled:opacity-40 sm:p-2"
-                    title="Selanjutnya"
-                  >
-                    <FiChevronRight className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-            </>
-          )}
+                          </span>
+                          <FiChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                  <Pager
+                    page={current}
+                    totalPages={totalPages}
+                    onPage={setPage}
+                    info={`${rows.length} supplier`}
+                  />
+                </>
+              )
+            }
+          </ReportBody>
         </div>
       </div>
     </Layout>

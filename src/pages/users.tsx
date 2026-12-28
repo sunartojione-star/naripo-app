@@ -1,8 +1,7 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import Head from "next/head";
-import { useRouter } from "next/router";
 import Layout from "@/components/Layout";
 import {
   FiArrowLeft,
@@ -16,6 +15,15 @@ import {
   FiRefreshCw,
   FiMail,
 } from "react-icons/fi";
+import {
+  AccessCheck,
+  Chips,
+  EmptyBox,
+  Pager,
+  ReportBody,
+  useGoBack,
+} from "@/components/ReportParts";
+import { useReport, useStaffAccess } from "@/hooks/useReport";
 
 interface UserItem {
   id: number | string;
@@ -29,14 +37,41 @@ interface UserItem {
   level_user?: string | null;
 }
 
-const VALID_ROLES = ["customer", "karyawan", "pengurus", "admin"] as const;
+const VALID_ROLES = [
+  "customer",
+  "karyawan",
+  "kasir",
+  "pengurus",
+  "admin",
+] as const;
+
+const ROLE_LABEL: Record<string, string> = {
+  customer: "Customer",
+  karyawan: "Karyawan",
+  kasir: "Kasir",
+  pengurus: "Pengurus",
+  admin: "Admin",
+};
+
+const PER_PAGE = 50;
+
+const normalizeRole = (u: UserItem): string => {
+  const raw = String(u.role || u.Hak || u.level_user || "")
+    .trim()
+    .toLowerCase();
+  if (raw === "super admin" || raw === "superadmin") return "admin";
+  return raw in ROLE_LABEL ? raw : "customer";
+};
 
 export default function DataUsersPage() {
-  const router = useRouter();
-  const [users, setUsers] = useState<UserItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const goBack = useGoBack();
+  const allowed = useStaffAccess(false);
+  const report = useReport<UserItem[]>(allowed ? "/users" : null);
+  const loading = report.busy;
+  const fetchUsers = report.reload;
   const [searchQuery, setSearchQuery] = useState("");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [roleFilter, setRoleFilter] = useState<string>("semua");
+  const [page, setPage] = useState(1);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   // State Modal Edit User
@@ -54,96 +89,13 @@ export default function DataUsersPage() {
     process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api";
   const apiUrl = rawApiUrl.replace(/\/$/, "");
 
-  const normalizeRole = (u: UserItem): string => {
-    const raw = String(u.role || u.Hak || u.level_user || "")
-      .trim()
-      .toLowerCase();
-    if (raw === "admin" || raw === "super admin" || raw === "superadmin") {
-      return "admin";
-    }
-    if (raw === "pengurus") {
-      return "pengurus";
-    }
-    if (raw === "karyawan") {
-      return "karyawan";
-    }
-    return "customer";
-  };
-
   const getRoleBadgeClass = (role: string): string => {
     if (role === "admin") return "bg-violet-100 text-violet-700";
     if (role === "pengurus") return "bg-blue-100 text-blue-700";
     if (role === "karyawan") return "bg-amber-100 text-amber-800";
+    if (role === "kasir") return "bg-teal-100 text-teal-700";
     return "bg-slate-100 text-slate-600";
   };
-
-  const fetchUsers = async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    const token =
-      localStorage.getItem("token") || localStorage.getItem("auth_token");
-
-    if (!token) {
-      router.push("/login");
-      return;
-    }
-
-    try {
-      const res = await fetch(`${apiUrl}/users`, {
-        headers: {
-          Accept: "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      const text = await res.text();
-      let json: any = {};
-      try {
-        json = text ? JSON.parse(text) : {};
-      } catch {
-        throw new Error(`Respon server tidak valid (${res.status}).`);
-      }
-
-      if (!res.ok) {
-        throw new Error(
-          json?.message || `Gagal memuat data users (${res.status})`
-        );
-      }
-
-      const list: UserItem[] = Array.isArray(json)
-        ? json
-        : Array.isArray(json?.data)
-        ? json.data
-        : [];
-      setUsers(list);
-    } catch (err: any) {
-      setErrorMsg(err.message || "Gagal terhubung ke server.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    try {
-      const storedUser = localStorage.getItem("user");
-      if (storedUser) {
-        const u = JSON.parse(storedUser);
-        const role = String(u.role || u.Hak || u.level_user || "")
-          .trim()
-          .toLowerCase();
-        if (role === "karyawan") {
-          router.replace("/opname");
-          return;
-        }
-        if (!["admin", "pengurus", "super admin", "superadmin"].includes(role)) {
-          router.replace("/");
-          return;
-        }
-      }
-    } catch {}
-
-    fetchUsers();
-  }, []);
 
   const openEditModal = (u: UserItem) => {
     const kdCus = String(u.kd_cus || "").trim();
@@ -172,8 +124,14 @@ export default function DataUsersPage() {
       const payload: Record<string, any> = {
         name: formNama.trim(),
         email: formEmail.trim(),
-        role: VALID_ROLES.includes(formRole as any) ? formRole : "customer",
       };
+
+      // Role hanya dikirim jika diubah, agar role lama (kasir, super admin, dll.)
+      // tidak ikut tertimpa saat mengedit nama atau password.
+      const roleChanged = formRole !== normalizeRole(editingUser);
+      if (roleChanged && VALID_ROLES.includes(formRole as any)) {
+        payload.role = formRole;
+      }
 
       const cleanKdCus = formKdCus.trim();
       if (cleanKdCus !== initialKdCus) {
@@ -213,7 +171,7 @@ export default function DataUsersPage() {
         throw new Error(msg);
       }
 
-      setUsers((prev) =>
+      report.mutate((prev) =>
         prev.map((item) =>
           item.id === editingUser.id
             ? {
@@ -222,7 +180,7 @@ export default function DataUsersPage() {
                 nama: formNama.trim(),
                 email: formEmail.trim(),
                 kd_cus: cleanKdCus,
-                role: payload.role,
+                role: payload.role ?? item.role,
               }
             : item
         )
@@ -238,20 +196,61 @@ export default function DataUsersPage() {
     }
   };
 
-  const filteredUsers = users.filter((u) => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    const nama = String(u.name || u.nama || "").toLowerCase();
-    const email = String(u.email || u.username || "").toLowerCase();
-    const kdCus = String(u.kd_cus || "").toLowerCase();
-    const role = normalizeRole(u);
+  const query = useDeferredValue(searchQuery.trim().toLowerCase());
+
+  const foundUsers = useMemo(
+    () =>
+      (report.data || []).filter(
+        (u) =>
+          !query ||
+          [
+            u.name || u.nama,
+            u.email || u.username,
+            u.kd_cus,
+            normalizeRole(u),
+          ].some((v) => String(v || "").toLowerCase().includes(query))
+      ),
+    [report.data, query]
+  );
+
+  const roleOptions = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const u of foundUsers) {
+      const role = normalizeRole(u);
+      counts[role] = (counts[role] || 0) + 1;
+    }
+    return [
+      { id: "semua", label: "Semua", count: foundUsers.length },
+      ...VALID_ROLES.map((id) => ({
+        id: id as string,
+        label: ROLE_LABEL[id],
+        count: counts[id] || 0,
+      })),
+    ];
+  }, [foundUsers]);
+
+  const filteredUsers = useMemo(
+    () =>
+      foundUsers.filter(
+        (u) => roleFilter === "semua" || normalizeRole(u) === roleFilter
+      ),
+    [foundUsers, roleFilter]
+  );
+
+  useEffect(() => setPage(1), [query, roleFilter]);
+
+  const totalPages = Math.ceil(filteredUsers.length / PER_PAGE) || 1;
+  const currentPage = Math.min(page, totalPages);
+  const startIndex = (currentPage - 1) * PER_PAGE;
+  const shownUsers = filteredUsers.slice(startIndex, startIndex + PER_PAGE);
+
+  if (!allowed) {
     return (
-      nama.includes(q) ||
-      email.includes(q) ||
-      kdCus.includes(q) ||
-      role.includes(q)
+      <Layout>
+        <AccessCheck />
+      </Layout>
     );
-  });
+  }
 
   return (
     <Layout>
@@ -271,7 +270,7 @@ export default function DataUsersPage() {
                 Data Users
               </h1>
               <p className="text-[11px] text-slate-500">
-                Kelola customer, karyawan, pengurus &amp; admin ({filteredUsers.length} user)
+                Ubah nama, email, kode, hak akses, dan password
               </p>
             </div>
           </div>
@@ -289,7 +288,7 @@ export default function DataUsersPage() {
             </button>
             <button
               type="button"
-              onClick={() => router.back()}
+              onClick={goBack}
               className="inline-flex items-center gap-1 bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-xl border border-slate-300 font-semibold text-xs active:scale-95 transition"
             >
               <FiArrowLeft /> Kembali
@@ -305,13 +304,6 @@ export default function DataUsersPage() {
           </div>
         )}
 
-        {errorMsg && (
-          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 flex items-center gap-2">
-            <FiAlertCircle className="w-4 h-4 shrink-0" />
-            <span>{errorMsg}</span>
-          </div>
-        )}
-
         {/* PENCARIAN */}
         <div className="relative">
           <FiSearch className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -319,7 +311,7 @@ export default function DataUsersPage() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari nama, email, kode cus, atau role..."
+            placeholder="Cari nama, email, kode, atau hak akses"
             className="w-full pl-9 pr-8 py-2 bg-white border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-500"
           />
           {searchQuery && (
@@ -333,20 +325,26 @@ export default function DataUsersPage() {
           )}
         </div>
 
+        {report.data && (
+          <Chips
+            options={roleOptions}
+            value={roleFilter}
+            onChange={setRoleFilter}
+          />
+        )}
+
         {/* KONTEN */}
-        {loading ? (
-          <div className="bg-white rounded-2xl border border-slate-200 py-12 text-center text-slate-400">
-            Memuat data users...
-          </div>
-        ) : filteredUsers.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 py-12 text-center text-slate-400">
-            Data user tidak ditemukan.
-          </div>
-        ) : (
+        <ReportBody report={report}>
+          {() =>
+            filteredUsers.length === 0 ? (
+              <EmptyBox>
+                {query ? `User "${searchQuery}" tidak ditemukan.` : "Belum ada user pada pilihan ini."}
+              </EmptyBox>
+            ) : (
           <>
             {/* TAMPILAN HP: KARTU COMPACT */}
             <div className="grid grid-cols-1 gap-2 md:hidden">
-              {filteredUsers.map((u, idx) => {
+              {shownUsers.map((u, idx) => {
                 const roleVal = normalizeRole(u);
                 return (
                   <div
@@ -356,17 +354,17 @@ export default function DataUsersPage() {
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-[10px] font-mono text-slate-400">
-                          #{idx + 1}
+                          {startIndex + idx + 1}.
                         </span>
                         <span className="font-bold text-slate-800 text-xs truncate">
                           {u.name || u.nama || "-"}
                         </span>
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase ${getRoleBadgeClass(
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${getRoleBadgeClass(
                             roleVal
                           )}`}
                         >
-                          {roleVal}
+                          {ROLE_LABEL[roleVal]}
                         </span>
                       </div>
 
@@ -377,7 +375,7 @@ export default function DataUsersPage() {
                         </span>
                         {u.kd_cus && (
                           <span className="font-mono font-bold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded text-[10px]">
-                            KD: {u.kd_cus}
+                            Kode {u.kd_cus}
                           </span>
                         )}
                       </div>
@@ -404,18 +402,18 @@ export default function DataUsersPage() {
                       <th className="p-2.5 w-12 text-center">No</th>
                       <th className="p-2.5">Nama</th>
                       <th className="p-2.5">Email</th>
-                      <th className="p-2.5">Kode Cus</th>
-                      <th className="p-2.5 text-center">Role</th>
+                      <th className="p-2.5">Kode Pelanggan</th>
+                      <th className="p-2.5 text-center">Hak Akses</th>
                       <th className="p-2.5 w-24 text-center">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredUsers.map((u, idx) => {
+                    {shownUsers.map((u, idx) => {
                       const roleVal = normalizeRole(u);
                       return (
                         <tr key={u.id} className="hover:bg-violet-50/40">
                           <td className="p-2.5 text-center font-mono text-slate-500">
-                            {idx + 1}
+                            {startIndex + idx + 1}
                           </td>
                           <td className="p-2.5 font-bold text-slate-800">
                             {u.name || u.nama || "-"}
@@ -428,11 +426,11 @@ export default function DataUsersPage() {
                           </td>
                           <td className="p-2.5 text-center">
                             <span
-                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${getRoleBadgeClass(
+                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${getRoleBadgeClass(
                                 roleVal
                               )}`}
                             >
-                              {roleVal}
+                              {ROLE_LABEL[roleVal]}
                             </span>
                           </td>
                           <td className="p-2 text-center">
@@ -451,8 +449,16 @@ export default function DataUsersPage() {
                 </table>
               </div>
             </div>
+            <Pager
+              page={currentPage}
+              totalPages={totalPages}
+              onPage={setPage}
+              info={`${filteredUsers.length} user`}
+            />
           </>
-        )}
+            )
+          }
+        </ReportBody>
 
         {/* MODAL EDIT USER */}
         {editingUser && (
@@ -509,7 +515,7 @@ export default function DataUsersPage() {
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="space-y-1">
                     <label className="block font-bold text-slate-700 text-xs">
-                      Kode Cus (kd_cus)
+                      Kode Pelanggan
                     </label>
                     <input
                       type="text"
@@ -521,30 +527,32 @@ export default function DataUsersPage() {
 
                   <div className="space-y-1">
                     <label className="block font-bold text-slate-700 text-xs">
-                      Role
+                      Hak Akses
                     </label>
                     <select
                       value={formRole}
                       onChange={(e) => setFormRole(e.target.value)}
                       className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-800 bg-white focus:outline-none focus:border-violet-500"
                     >
-                      <option value="customer">customer</option>
-                      <option value="karyawan">karyawan</option>
-                      <option value="pengurus">pengurus</option>
-                      <option value="admin">admin</option>
+                      <option value="customer">Customer – belanja saja</option>
+                      <option value="karyawan">Karyawan – stok opname</option>
+                      <option value="kasir">Kasir</option>
+                      <option value="pengurus">Pengurus</option>
+                      <option value="admin">Admin</option>
                     </select>
                   </div>
                 </div>
 
                 <div className="space-y-1">
                   <label className="block font-bold text-slate-700 text-xs">
-                    Password Baru (Opsional)
+                    Password Baru
                   </label>
                   <input
                     type="password"
+                    autoComplete="new-password"
                     value={formPassword}
                     onChange={(e) => setFormPassword(e.target.value)}
-                    placeholder="Kosongkan jika tidak ingin ganti password"
+                    placeholder="Kosongkan bila tidak diganti"
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-violet-500"
                   />
                 </div>

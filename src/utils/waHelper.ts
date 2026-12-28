@@ -102,42 +102,57 @@ export function setLocalAdminWA(phone: string): string {
   return normalized;
 }
 
+/**
+ * Baca data toko di server. Berbeda dengan fetchSettingData, kegagalan
+ * dilempar sebagai error supaya bisa dibedakan dari "belum ada data".
+ */
+export async function loadSetting(
+  apiUrl: string,
+  token?: string | null
+): Promise<SettingData | null> {
+  const res = await fetch(`${apiUrl.replace(/\/$/, "")}/setting`, {
+    headers: {
+      Accept: "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+  if (!res.ok) throw new Error(`Data toko gagal dimuat (${res.status}).`);
+  const json = await res.json();
+  if (json?.success === false) {
+    throw new Error(json?.message || "Data toko gagal dimuat.");
+  }
+  const raw = json?.data ?? json;
+  const row = Array.isArray(raw) ? raw[0] : raw;
+  if (!row || typeof row !== "object") return null;
+  return {
+    Nama: String(row.Nama || row.nama || ""),
+    Alamat: String(row.Alamat || row.alamat || ""),
+    telp: normalizePhoneWA(String(row.telp || "")),
+  };
+}
+
 export async function fetchSettingData(
   apiUrl: string,
   token?: string | null
 ): Promise<SettingData | null> {
   try {
-    const res = await fetch(`${apiUrl.replace(/\/$/, "")}/setting`, {
-      headers: {
-        Accept: "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-    });
-    if (!res.ok) return null;
-    const json = await res.json();
-    const raw = json?.data ?? json;
-    const row = Array.isArray(raw) ? raw[0] : raw;
-    if (row) {
-      return {
-        Nama: String(row.Nama || row.nama || ""),
-        Alamat: String(row.Alamat || row.alamat || ""),
-        telp: normalizePhoneWA(String(row.telp || "")),
-      };
-    }
-  } catch {}
-  return null;
+    return await loadSetting(apiUrl, token);
+  } catch {
+    return null;
+  }
 }
 
+/** Simpan nomor WA admin ke server; melempar error bila tidak tersimpan. */
 export async function saveSettingTelp(
   apiUrl: string,
   token: string | null | undefined,
   telp: string,
   nama: string = "",
   alamat: string = ""
-): Promise<boolean> {
+): Promise<void> {
+  let res: Response;
   try {
-    const normalized = normalizePhoneWA(telp);
-    const res = await fetch(`${apiUrl.replace(/\/$/, "")}/setting`, {
+    res = await fetch(`${apiUrl.replace(/\/$/, "")}/setting`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -147,12 +162,15 @@ export async function saveSettingTelp(
       body: JSON.stringify({
         Nama: nama || null,
         Alamat: alamat || null,
-        telp: normalized,
+        telp: normalizePhoneWA(telp),
       }),
     });
-    return res.ok;
   } catch {
-    return false;
+    throw new Error("Tidak bisa terhubung ke server.");
+  }
+  const json = await res.json().catch(() => null);
+  if (!res.ok || json?.success === false) {
+    throw new Error(json?.message || `Server menolak (${res.status}).`);
   }
 }
 

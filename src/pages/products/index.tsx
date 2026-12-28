@@ -1,10 +1,13 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/router";
 import Layout from "@/components/Layout";
 import ProductCard, { Barang } from "@/components/ProductCard";
 import ProductDetailModal from "@/components/ProductDetailModal";
+import ProductGridSkeleton, {
+  PRODUCT_GRID_CLASS,
+} from "@/components/ProductGridSkeleton";
 import {
   FiSearch,
   FiBox,
@@ -75,8 +78,29 @@ function createFreshSeed(): number {
   return dailyPart + refreshPart;
 }
 
+// Jumlah halaman katalog diingat supaya halaman acak langsung tepat (tanpa permintaan kedua)
+const catalogPagesKey = (apiUrl: string) => `naripo_catalog_pages:${apiUrl}`;
+
+function readCatalogPages(apiUrl: string): number {
+  try {
+    const saved = Number(localStorage.getItem(catalogPagesKey(apiUrl)));
+    return Number.isInteger(saved) && saved > 0 ? saved : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveCatalogPages(apiUrl: string, totalPages: number) {
+  try {
+    localStorage.setItem(catalogPagesKey(apiUrl), String(totalPages));
+  } catch {}
+}
+
 export default function ProductsPage() {
   const router = useRouter();
+  // Objek router berganti setelah halaman siap; pakai ref agar data awal tidak diminta dua kali
+  const routerRef = useRef(router);
+  routerRef.current = router;
   const [isMounted, setIsMounted] = useState<boolean>(false);
   const [isAuthorized, setIsAuthorized] = useState<boolean>(false);
   const [products, setProducts] = useState<Barang[]>([]);
@@ -96,9 +120,8 @@ export default function ProductsPage() {
 
   // Seed & halaman awal acak otomatis setiap kali halaman dibuka / di-refresh & setiap hari
   const [freshSeed, setFreshSeed] = useState<number>(() => createFreshSeed());
-  const [startPageOffset, setStartPageOffset] = useState<number>(
-    () => (createFreshSeed() % 35) + 1
-  );
+  const [startPageOffset, setStartPageOffset] = useState<number>(1);
+  const [retryKey, setRetryKey] = useState<number>(0);
 
   // State efek bayangan sticky search bar saat di-scroll
   const [isScrolled, setIsScrolled] = useState<boolean>(false);
@@ -111,6 +134,8 @@ export default function ProductsPage() {
     total_pages: 1,
   });
 
+  // Jumlah halaman katalog di server (tampilan tanpa filter), 0 = belum diketahui
+  const catalogPagesRef = useRef(0);
   const loadMoreRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -118,10 +143,19 @@ export default function ProductsPage() {
     process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api";
   const apiUrl = rawApiUrl.replace(/\/$/, "");
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 2400);
-  };
+  }, []);
+
+  // Acak ulang katalog. Bila jumlah halaman belum diketahui, mulai dari halaman 1.
+  const reshuffleCatalog = useCallback(() => {
+    const newSeed = createFreshSeed();
+    const knownPages = catalogPagesRef.current || readCatalogPages(apiUrl);
+    catalogPagesRef.current = knownPages;
+    setFreshSeed(newSeed);
+    setStartPageOffset(knownPages > 0 ? (newSeed % knownPages) + 1 : 1);
+  }, [apiUrl]);
 
   useEffect(() => {
     setIsMounted(true);
@@ -131,16 +165,14 @@ export default function ProductsPage() {
       if (savedUserStr) {
         const u = JSON.parse(savedUserStr);
         if (normalizeRole(u) === "karyawan") {
-          router.replace("/opname");
+          routerRef.current.replace("/opname");
           return;
         }
       }
     } catch {}
 
     setIsAuthorized(true);
-    const newSeed = createFreshSeed();
-    setFreshSeed(newSeed);
-    setStartPageOffset((newSeed % 35) + 1);
+    reshuffleCatalog();
 
     const token =
       localStorage.getItem("token") || localStorage.getItem("auth_token");
@@ -157,12 +189,12 @@ export default function ProductsPage() {
           const me = json?.user || json?.data || json;
           if (me && normalizeRole(me) === "karyawan") {
             setIsAuthorized(false);
-            router.replace("/opname");
+            routerRef.current.replace("/opname");
           }
         })
         .catch(() => {});
     }
-  }, [apiUrl, router]);
+  }, [apiUrl, reshuffleCatalog]);
 
   // Tutup keyboard HP otomatis saat layar mulai di-scroll & aktifkan bayangan sticky bar
   useEffect(() => {
@@ -271,16 +303,20 @@ export default function ProductsPage() {
   }, [isMounted, isAuthorized, apiUrl]);
 
   useEffect(() => {
+    if (searchQuery === debouncedSearch) return;
     const timer = setTimeout(() => {
       setDebouncedSearch(searchQuery);
       setCurrentPage(1);
-    }, 400);
+    }, 300);
 
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [searchQuery, debouncedSearch]);
 
   useEffect(() => {
     if (!isMounted || !isAuthorized) return;
+
+    let cancelled = false;
+    const controller = new AbortController();
 
     const fetchData = async () => {
       if (currentPage === 1) {
@@ -294,8 +330,15 @@ export default function ProductsPage() {
 
       // Saat mencari atau memakai filter Harga/Gudang, mulai dari halaman 1 agar semua data ditemukan
       const isFiltering = Boolean(debouncedSearch || selectedKet || selectedKd);
-      const effectiveStartPage = isFiltering ? 1 : startPageOffset;
-      const pageToFetch = effectiveStartPage + (currentPage - 1);
+      // Katalog default mulai dari halaman acak lalu berputar kembali ke halaman 1,
+      // sehingga semua barang tetap muncul dan tidak melewati halaman terakhir.
+      const getCatalogPage = (totalPages: number) => {
+        const position = startPageOffset - 1 + (currentPage - 1);
+        return (totalPages > 0 ? position % totalPages : position) + 1;
+      };
+      const pageToFetch = isFiltering
+        ? currentPage
+        : getCatalogPage(catalogPagesRef.current);
 
       try {
         const searchParam = debouncedSearch
@@ -306,48 +349,77 @@ export default function ProductsPage() {
           ? `&ket=${encodeURIComponent(selectedKet)}`
           : "";
 
-        let endpoint = `${apiUrl}/barangs?status=Digunakan&page=${pageToFetch}&limit=30${searchParam}${ketParam}`;
+        const fetchPage = async (page: number) => {
+          let endpoint = `${apiUrl}/barangs?status=Digunakan&page=${page}&limit=30${searchParam}${ketParam}`;
 
-        if (selectedKd) {
-          endpoint = `${apiUrl}/barangs/by-kd?kd=${encodeURIComponent(
-            selectedKd
-          )}&page=${pageToFetch}&limit=30${searchParam}${ketParam}`;
-        }
+          if (selectedKd) {
+            endpoint = `${apiUrl}/barangs/by-kd?kd=${encodeURIComponent(
+              selectedKd
+            )}&page=${page}&limit=30${searchParam}${ketParam}`;
+          }
 
-        let resProducts = await fetch(endpoint, {
-          headers: {
-            Accept: "application/json",
-            "Content-Type": "application/json",
-            Authorization: token ? `Bearer ${token}` : "",
-          },
-        });
-
-        if (!resProducts.ok && token) {
-          resProducts = await fetch(endpoint, {
+          let resProducts = await fetch(endpoint, {
+            signal: controller.signal,
             headers: {
               Accept: "application/json",
               "Content-Type": "application/json",
+              Authorization: token ? `Bearer ${token}` : "",
             },
           });
+
+          if (!resProducts.ok && token) {
+            resProducts = await fetch(endpoint, {
+              signal: controller.signal,
+              headers: {
+                Accept: "application/json",
+                "Content-Type": "application/json",
+              },
+            });
+          }
+
+          if (!resProducts.ok) {
+            throw new Error(`Server Error (${resProducts.status})`);
+          }
+
+          const result = await resProducts.json();
+          const list: Barang[] = Array.isArray(result)
+            ? result
+            : Array.isArray(result?.data)
+            ? result.data
+            : [];
+          const totalPages =
+            Number(
+              result?.pagination?.total_pages || result?.meta?.last_page
+            ) || 0;
+          return { result, list, totalPages };
+        };
+
+        let pageData = await fetchPage(pageToFetch);
+
+        if (!isFiltering) {
+          // Halaman acak melewati akhir katalog: ambil ulang halaman yang valid
+          const validPage =
+            pageData.totalPages > 0
+              ? getCatalogPage(pageData.totalPages)
+              : pageData.list.length === 0 && currentPage === 1
+              ? 1
+              : pageToFetch;
+          if (validPage !== pageToFetch) {
+            pageData = await fetchPage(validPage);
+          }
         }
 
-        if (!resProducts.ok) {
-          throw new Error(`Server Error (${resProducts.status})`);
+        // Pencarian/filter sudah berganti, abaikan jawaban yang terlambat
+        if (cancelled) return;
+        if (!isFiltering) {
+          catalogPagesRef.current = pageData.totalPages;
+          if (pageData.totalPages > 0) {
+            saveCatalogPages(apiUrl, pageData.totalPages);
+          }
         }
 
-        const resultProducts = await resProducts.json();
-
-        let prodList: Barang[] = [];
-        if (Array.isArray(resultProducts)) {
-          prodList = resultProducts;
-        } else if (
-          resultProducts.success &&
-          Array.isArray(resultProducts.data)
-        ) {
-          prodList = resultProducts.data;
-        } else if (Array.isArray(resultProducts.data)) {
-          prodList = resultProducts.data;
-        }
+        const resultProducts = pageData.result;
+        let prodList = pageData.list;
 
         // Acak urutan kartu secara otomatis saat tampilan katalog default (tidak sedang mencari)
         if (!debouncedSearch && prodList.length > 1) {
@@ -366,38 +438,40 @@ export default function ProductsPage() {
           });
         }
 
-        const serverTotalPages =
-          resultProducts.pagination?.total_pages ||
-          resultProducts.meta?.last_page ||
-          1;
-        const remainingPages = Math.max(
-          1,
-          serverTotalPages - (effectiveStartPage - 1)
-        );
+        const totalPages = pageData.totalPages || 1;
 
         if (resultProducts.pagination) {
           setPagination({
             ...resultProducts.pagination,
-            total_pages: remainingPages,
+            total_pages: totalPages,
           });
         } else if (resultProducts.meta) {
           setPagination({
             page: currentPage,
             limit: resultProducts.meta.per_page || 30,
             total: resultProducts.meta.total || null,
-            total_pages: remainingPages,
+            total_pages: totalPages,
           });
         }
       } catch (err: any) {
+        if (cancelled) return;
         console.error("Gagal mengambil data produk:", err);
+        if (currentPage === 1) setProducts([]);
         setErrorProducts(err?.message || "Gagal terhubung ke server.");
       } finally {
-        setLoadingProducts(false);
-        setLoadingMore(false);
+        if (!cancelled) {
+          setLoadingProducts(false);
+          setLoadingMore(false);
+        }
       }
     };
 
     fetchData();
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [
     isMounted,
     isAuthorized,
@@ -407,12 +481,14 @@ export default function ProductsPage() {
     selectedKd,
     freshSeed,
     startPageOffset,
+    retryKey,
     apiUrl,
   ]);
 
   // Infinite Scroll Observer
   useEffect(() => {
     if (!isMounted || !isAuthorized || loadingProducts || loadingMore) return;
+    if (errorProducts) return;
     if (currentPage >= pagination.total_pages) return;
 
     const observer = new IntersectionObserver(
@@ -421,7 +497,8 @@ export default function ProductsPage() {
           setCurrentPage((prev) => prev + 1);
         }
       },
-      { rootMargin: "250px" }
+      // Ambil halaman berikutnya sebelum pengguna sampai di ujung daftar
+      { rootMargin: "1200px" }
     );
 
     const el = loadMoreRef.current;
@@ -435,11 +512,12 @@ export default function ProductsPage() {
     isAuthorized,
     loadingProducts,
     loadingMore,
+    errorProducts,
     currentPage,
     pagination.total_pages,
   ]);
 
-  const handleProductUpdated = (updatedProduct: Barang) => {
+  const handleProductUpdated = useCallback((updatedProduct: Barang) => {
     setProducts((prev) =>
       prev.map((item) =>
         item.kd_br === updatedProduct.kd_br
@@ -447,9 +525,9 @@ export default function ProductsPage() {
           : item
       )
     );
-  };
+  }, []);
 
-  const handleToggleFavorite = async (product: Barang) => {
+  const handleToggleFavorite = useCallback(async (product: Barang) => {
     const token =
       localStorage.getItem("token") || localStorage.getItem("auth_token");
     if (!token) {
@@ -495,7 +573,7 @@ export default function ProductsPage() {
       console.error("Error toggle favorit:", err);
       showToast("Gagal memperbarui favorit.");
     }
-  };
+  }, [apiUrl, showToast]);
 
   const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSearchQuery(e.target.value);
@@ -523,16 +601,26 @@ export default function ProductsPage() {
 
   const handleResetFilters = () => {
     searchInputRef.current?.blur();
-    const newSeed = createFreshSeed();
     setSelectedKet("");
     setSelectedKd("");
     setSearchQuery("");
-    setFreshSeed(newSeed);
-    setStartPageOffset((newSeed % 35) + 1);
+    setDebouncedSearch("");
+    reshuffleCatalog();
     setCurrentPage(1);
   };
 
-  if (!isMounted || !isAuthorized) return null;
+  // Tampilkan kerangka sejak awal, bukan layar kosong
+  if (!isMounted) {
+    return (
+      <div className="min-h-screen bg-gray-50">
+        <div className="h-14 sm:h-16 bg-white border-b border-gray-200" />
+        <div className="px-3 sm:px-6 lg:px-8 pt-40">
+          <ProductGridSkeleton />
+        </div>
+      </div>
+    );
+  }
+  if (!isAuthorized) return null;
 
   const hasActiveFilter = Boolean(selectedKet || selectedKd || searchQuery);
 
@@ -544,24 +632,23 @@ export default function ProductsPage() {
         </div>
       )}
 
-      <main
-        className="w-full max-w-nonepx-2.5 sm:px-6 lg:px-8 pt-2 pb-16 sm:py-4"
+      <div
+        className="w-full px-3 sm:px-6 lg:px-8 pt-3 pb-4 sm:pt-4"
         suppressHydrationWarning
       >
         {/* 1. HEADER RINGKAS: Judul + Jumlah Produk + Reset dalam 1 baris */}
-        <div className="flex items-center justify-between mb-1.5">
+        <div className="flex items-center justify-between gap-2 mb-1.5">
           <h1 className="text-base sm:text-xl font-bold text-gray-900 flex items-center gap-1.5">
             <FiBox className="text-blue-600 w-4 h-4 sm:w-5 sm:h-5" />
             <span>Daftar Produk</span>
           </h1>
 
           <div className="flex items-center gap-1.5">
-            {!loadingProducts && !errorProducts && (
-              <span className="text-[10px] sm:text-xs font-semibold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
-                {products.length}
+            {!loadingProducts && products.length > 0 && (
+              <span className="text-[11px] sm:text-xs font-medium text-gray-500 whitespace-nowrap">
                 {pagination.total
-                  ? ` / ${pagination.total.toLocaleString("id-ID")}`
-                  : " produk"}
+                  ? `${products.length.toLocaleString("id-ID")} dari ${pagination.total.toLocaleString("id-ID")} produk`
+                  : `${products.length.toLocaleString("id-ID")} produk ditampilkan`}
               </span>
             )}
             {hasActiveFilter && (
@@ -578,7 +665,7 @@ export default function ProductsPage() {
 
         {/* 2. KOTAK PENCARIAN STICKY */}
         <div
-          className={`sticky top-14 sm:top-16 z-30 -mx-2.5 px-2.5 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 py-1.5 transition-all duration-150 ${
+          className={`sticky top-14 sm:top-16 z-30 -mx-3 px-3 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 py-1.5 transition-all duration-150 ${
             isScrolled
               ? "bg-white/95 backdrop-blur-md shadow-sm border-b border-gray-200/80"
               : "bg-gray-50/90 backdrop-blur-xs"
@@ -595,7 +682,7 @@ export default function ProductsPage() {
               value={searchQuery}
               onChange={handleSearchChange}
               placeholder="Cari nama, barcode, harga..."
-              className="w-full pl-9 pr-20 py-1.5 sm:py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition shadow-xs [&::-webkit-search-cancel-button]:hidden"
+              className="w-full pl-9 pr-20 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition shadow-xs [&::-webkit-search-cancel-button]:hidden"
             />
             <div className="absolute inset-y-0 right-0 flex items-center gap-1 pr-1.5">
               {searchQuery && (
@@ -613,7 +700,7 @@ export default function ProductsPage() {
               )}
               <button
                 type="submit"
-                className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold active:scale-95 transition"
+                className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold active:scale-95 transition"
               >
                 Cari
               </button>
@@ -622,11 +709,11 @@ export default function ProductsPage() {
         </div>
 
         {/* 3. BARIS FILTER RINGKAS (Harga & Gudang saja, tanpa menu tambahan) */}
-        <div className="bg-white px-2.5 py-2 sm:p-3 rounded-xl shadow-xs border border-gray-100 mt-1.5 mb-3 space-y-1.5">
+        <div className="bg-white px-3 py-2.5 rounded-xl border border-gray-200 mt-1.5 mb-3 space-y-2">
           {/* Baris Filter Harga */}
           <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-            <span className="text-[11px] font-bold text-blue-600 shrink-0 mr-0.5 flex items-center gap-1 min-w-[54px]">
-              <FiFilter className="w-3 h-3" /> Harga:
+            <span className="text-[11px] font-semibold text-gray-500 shrink-0 flex items-center gap-1 w-[62px]">
+              <FiFilter className="w-3 h-3" /> Harga
             </span>
             {[
               { label: "Semua", value: "" },
@@ -641,7 +728,7 @@ export default function ProductsPage() {
                   key={item.value}
                   type="button"
                   onClick={() => handleFilterKet(item.value)}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition active:scale-95 ${
+                  className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition active:scale-95 ${
                     isActive
                       ? "bg-blue-600 text-white shadow-xs"
                       : "bg-gray-100 text-gray-700 hover:bg-gray-200"
@@ -656,13 +743,13 @@ export default function ProductsPage() {
 
           {/* Baris Filter Gudang */}
           <div className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-            <span className="text-[11px] font-bold text-emerald-600 shrink-0 mr-0.5 flex items-center gap-1 min-w-[54px]">
-              <FiLayers className="w-3 h-3" /> Gudang:
+            <span className="text-[11px] font-semibold text-gray-500 shrink-0 flex items-center gap-1 w-[62px]">
+              <FiLayers className="w-3 h-3" /> Gudang
             </span>
             <button
               type="button"
               onClick={() => handleFilterKd("")}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition active:scale-95 ${
+              className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition active:scale-95 ${
                 selectedKd === ""
                   ? "bg-emerald-600 text-white shadow-xs"
                   : "bg-gray-100 text-gray-700 hover:bg-gray-200"
@@ -680,7 +767,7 @@ export default function ProductsPage() {
                   key={item.kd}
                   type="button"
                   onClick={() => handleFilterKd(cleanKd)}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition active:scale-95 ${
+                  className={`flex items-center gap-1 px-3 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition active:scale-95 ${
                     isSelected
                       ? "bg-emerald-600 text-white shadow-xs"
                       : "bg-gray-100 text-gray-700 hover:bg-gray-200"
@@ -696,12 +783,17 @@ export default function ProductsPage() {
 
         {/* 4. KONTEN PRODUK */}
         {loadingProducts ? (
-          <div className="flex justify-center items-center py-20">
-            <div className="animate-spin rounded-full h-8 w-8 sm:h-10 sm:w-10 border-b-2 border-blue-600"></div>
-          </div>
-        ) : errorProducts ? (
+          <ProductGridSkeleton />
+        ) : errorProducts && products.length === 0 ? (
           <div className="p-4 bg-red-50 text-red-600 rounded-xl text-center text-xs sm:text-sm">
-            {errorProducts}
+            <p>{errorProducts}</p>
+            <button
+              type="button"
+              onClick={() => setRetryKey((k) => k + 1)}
+              className="mt-3 px-4 py-2 rounded-lg bg-red-600 text-white text-xs font-bold active:scale-95 transition"
+            >
+              Coba Lagi
+            </button>
           </div>
         ) : products.length === 0 ? (
           <div className="text-center py-16 bg-white rounded-2xl shadow-xs border p-6">
@@ -712,11 +804,12 @@ export default function ProductsPage() {
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-4 mb-6">
-              {products.map((product) => (
+            <div className={PRODUCT_GRID_CLASS}>
+              {products.map((product, index) => (
                 <ProductCard
                   key={product.kd_br}
                   product={product}
+                  eagerImage={index < 6}
                   isFavorite={favoriteKdBrs.has(product.kd_br)}
                   onToggleFavorite={handleToggleFavorite}
                   onProductUpdated={handleProductUpdated}
@@ -732,6 +825,17 @@ export default function ProductsPage() {
                   <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-blue-600"></div>
                   <span>Memuat produk lainnya...</span>
                 </div>
+              ) : errorProducts ? (
+                <div className="text-center text-xs text-red-600">
+                  <p>Gagal memuat produk berikutnya. {errorProducts}</p>
+                  <button
+                    type="button"
+                    onClick={() => setRetryKey((k) => k + 1)}
+                    className="mt-2 px-4 py-2 rounded-lg bg-blue-600 text-white font-bold active:scale-95 transition"
+                  >
+                    Coba Lagi
+                  </button>
+                </div>
               ) : currentPage >= pagination.total_pages ? (
                 <span className="text-xs text-gray-400">
                   Semua produk sudah ditampilkan.
@@ -740,7 +844,7 @@ export default function ProductsPage() {
             </div>
           </>
         )}
-      </main>
+      </div>
 
       {/* Modal Detail Produk + Rekomendasi */}
       <ProductDetailModal

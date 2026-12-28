@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Header from "../../components/Layout/Header";
 import ProductCard, { Barang } from "../../components/ProductCard";
+import { PRODUCT_GRID_CLASS } from "../../components/ProductGridSkeleton";
 import { FiHeart, FiChevronLeft, FiChevronRight } from "react-icons/fi";
 
 export default function FavoritesPage() {
@@ -164,7 +165,7 @@ export default function FavoritesPage() {
         ) : (
           <>
             {/* Grid menggunakan komponen ProductCard yang seragam dengan Home */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+            <div className={PRODUCT_GRID_CLASS}>
               {currentFavorites.map((product) => (
                 <ProductCard
                   key={product.kd_br}

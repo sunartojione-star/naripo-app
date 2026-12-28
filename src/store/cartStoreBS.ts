@@ -49,7 +49,11 @@ export const useCartStoreBS = create<CartStoreBSState>()(
         if (existingIndex > -1) {
           updatedItems = currentItems.map((item, index) =>
             index === existingIndex
-              ? { ...item, qty: item.qty + quantity }
+              ? {
+                  ...item,
+                  qty: item.qty + quantity,
+                  quantity: item.qty + quantity,
+                }
               : item,
           );
         } else {
@@ -70,6 +74,7 @@ export const useCartStoreBS = create<CartStoreBSState>()(
             ),
             merk: product.merk || product.brand || "-",
             qty: quantity,
+            quantity,
           };
 
           updatedItems = [...currentItems, normalizedItem];
@@ -101,7 +106,7 @@ export const useCartStoreBS = create<CartStoreBSState>()(
         }
 
         const updatedItems = get().cartItems.map((item) =>
-          item.kd_bs === kd_bs ? { ...item, qty } : item,
+          item.kd_bs === kd_bs ? { ...item, qty, quantity: qty } : item,
         );
 
         const totalItems = updatedItems.reduce(
@@ -117,6 +122,23 @@ export const useCartStoreBS = create<CartStoreBSState>()(
     }),
     {
       name: "cart-bs-storage",
+      version: 1,
+      // Keranjang lama bisa punya qty dan quantity yang berbeda.
+      // Pakai quantity karena itulah angka yang selama ini tampil di halaman.
+      migrate: (persisted: any) => {
+        const cartItems = (persisted?.cartItems || []).map((item: any) => {
+          const qty = Number(item.quantity || item.qty) || 1;
+          return { ...item, qty, quantity: qty };
+        });
+        return {
+          ...persisted,
+          cartItems,
+          totalItems: cartItems.reduce(
+            (sum: number, item: any) => sum + item.qty,
+            0,
+          ),
+        };
+      },
     },
   ),
 );

@@ -1,18 +1,29 @@
 // src/pages/order-kasir.tsx
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useRouter } from "next/router";
 import Head from "next/head";
 import Link from "next/link";
+import { createLineId } from "@/store/cartStore";
+import { KASIR_DRAFT_KEY } from "@/utils/cartOwner";
+import { rollbackPO } from "@/utils/poRollback";
+import {
+  savePODetails,
+  readJsonSafe,
+  serverErrorMessage,
+} from "@/utils/poDetails";
+import CartItemList, {
+  SaveProgress,
+  SavingOverlay,
+  UndoInfo,
+  UndoToast,
+} from "@/components/CartItemList";
 import Layout from "@/components/Layout";
 import {
   FiSearch,
   FiCamera,
   FiSave,
-  FiTrash2,
-  FiMinus,
-  FiPlus,
   FiX,
   FiCheckCircle,
   FiMessageCircle,
@@ -30,9 +41,9 @@ import {
   formatDateDDMMYYYY,
 } from "@/utils/waHelper";
 
-const KASIR_DRAFT_KEY = "naripo_order_kasir_draft";
 
 interface KasirPOItem {
+  lineId: string;
   kd_br: string;
   kd: string;
   nama: string;
@@ -265,6 +276,9 @@ export default function OrderKasirPage() {
   const [searching, setSearching] = useState(false);
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [items, setItems] = useState<KasirPOItem[]>([]);
+  const itemsRef = useRef<KasirPOItem[]>([]);
+  itemsRef.current = items;
+  const rasaInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   // Pilihan Pelanggan / Anggota (khusus kasir & karyawan wajib, admin/pengurus opsional)
   const [customerList, setCustomerList] = useState<SelectedCustomer[]>([]);
@@ -281,6 +295,9 @@ export default function OrderKasirPage() {
   const [loading, setLoading] = useState(false);
   const [adminWA, setAdminWA] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [undoInfo, setUndoInfo] = useState<UndoInfo | null>(null);
+  const [saveProgress, setSaveProgress] = useState<SaveProgress | null>(null);
+  const closeUndo = useCallback(() => setUndoInfo(null), []);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const [successInfo, setSuccessInfo] = useState<{
@@ -506,7 +523,12 @@ export default function OrderKasirPage() {
       if (savedDraft) {
         const parsed = JSON.parse(savedDraft);
         if (Array.isArray(parsed.items)) {
-          setItems(parsed.items);
+          setItems(
+            parsed.items.map((item: KasirPOItem) => ({
+              ...item,
+              lineId: item.lineId || createLineId(),
+            }))
+          );
         }
         if (typeof parsed.catatan === "string") {
           setCatatan(parsed.catatan);
@@ -739,6 +761,10 @@ export default function OrderKasirPage() {
       parsePrice(prod.h_anggota || prod.price || prod.hpp)
     );
 
+    // Jika barang ini punya beberapa rasa, scan menambah baris teratas
+    const existing = itemsRef.current.find((i) => i.kd_br === kdBr);
+    const newLineId = createLineId();
+
     setItems((prev) => {
       const existingIdx = prev.findIndex((i) => i.kd_br === kdBr);
       if (existingIdx >= 0) {
@@ -751,6 +777,7 @@ export default function OrderKasirPage() {
       }
       return [
         {
+          lineId: newLineId,
           kd_br: kdBr,
           kd: String(prod.kd || "").trim(),
           nama: String(prod.nama || prod.name || "-").trim(),
@@ -764,7 +791,9 @@ export default function OrderKasirPage() {
     });
 
     playBeep();
-    showToast(`+ ${prod.nama || kdBr}`);
+    showToast(
+      `+ ${prod.nama || kdBr}${existing?.rasa ? ` (${existing.rasa})` : ""}`
+    );
     searchSeqRef.current += 1;
     setIsSearchModalOpen(false);
     setSearchInput("");
@@ -774,7 +803,7 @@ export default function OrderKasirPage() {
 
     // Fokus langsung ke kolom Qty baik di PC maupun di HP agar langsung ketik angka
     setTimeout(() => {
-      const qtyEl = qtyInputRefs.current[kdBr];
+      const qtyEl = qtyInputRefs.current[existing?.lineId ?? newLineId];
       if (qtyEl) {
         qtyEl.focus();
         qtyEl.select();
@@ -1133,23 +1162,49 @@ export default function OrderKasirPage() {
     }
   };
 
-  const updateItemQty = (kdBr: string, nextQty: number) => {
+  const updateItemQty = (lineId: string, nextQty: number) => {
     const safeQty = Math.max(1, Math.min(9999, nextQty));
     setItems((prev) =>
       prev.map((item) =>
-        item.kd_br === kdBr ? { ...item, qty: safeQty } : item
+        item.lineId === lineId ? { ...item, qty: safeQty } : item
       )
     );
   };
 
-  const updateItemRasa = (kdBr: string, rasa: string) => {
+  const updateItemRasa = (lineId: string, rasa: string) => {
     setItems((prev) =>
-      prev.map((item) => (item.kd_br === kdBr ? { ...item, rasa } : item))
+      prev.map((item) => (item.lineId === lineId ? { ...item, rasa } : item))
     );
   };
 
-  const removeItem = (kdBr: string) => {
-    setItems((prev) => prev.filter((item) => item.kd_br !== kdBr));
+  const removeItem = (lineId: string) => {
+    const index = items.findIndex((item) => item.lineId === lineId);
+    if (index < 0) return;
+    const removed = items[index];
+    setItems((prev) => prev.filter((item) => item.lineId !== lineId));
+    setUndoInfo({
+      id: lineId,
+      nama: removed.nama,
+      undo: () =>
+        setItems((prev) =>
+          prev.some((item) => item.lineId === lineId)
+            ? prev
+            : [...prev.slice(0, index), removed, ...prev.slice(index)]
+        ),
+    });
+  };
+
+  // Tambah baris baru untuk barang yang sama dengan rasa berbeda
+  const addRasaLine = (sourceLineId: string) => {
+    const newLineId = createLineId();
+    setItems((prev) =>
+      prev.flatMap((item) =>
+        item.lineId === sourceLineId
+          ? [item, { ...item, lineId: newLineId, qty: 1, rasa: "" }]
+          : [item]
+      )
+    );
+    setTimeout(() => rasaInputRefs.current[newLineId]?.focus(), 60);
   };
 
   const totalItemCount = items.length;
@@ -1169,6 +1224,7 @@ export default function OrderKasirPage() {
 
   const handleSimpanPO = async () => {
     setErrorMsg(null);
+    setUndoInfo(null);
 
     if (mustSelectCustomer && !selectedCustomer) {
       setErrorMsg("Wajib memilih pelanggan / anggota terlebih dahulu.");
@@ -1205,7 +1261,10 @@ export default function OrderKasirPage() {
       return;
     }
 
+    setSaveProgress(null);
     setLoading(true);
+    // Terisi selama header PO sudah tersimpan tetapi rinciannya belum
+    let headerTanpaRincian: string | number | null = null;
 
     try {
       const now = new Date();
@@ -1273,12 +1332,11 @@ export default function OrderKasirPage() {
         return;
       }
 
-      const resultHeader = await resHeader.json();
-      if (
-        !resHeader.ok ||
-        (resultHeader.success !== undefined && !resultHeader.success)
-      ) {
-        throw new Error(resultHeader.message || "Gagal membuat Header PO Note");
+      const resultHeader = await readJsonSafe(resHeader);
+      if (!resHeader.ok || resultHeader?.success === false) {
+        throw new Error(
+          serverErrorMessage(resHeader, resultHeader, "Gagal membuat nomor PO")
+        );
       }
 
       const createdKdTran = extractKdTran(resultHeader);
@@ -1287,9 +1345,9 @@ export default function OrderKasirPage() {
           "Nomor transaksi (kd_tran) tidak ditemukan dari server."
         );
       }
+      headerTanpaRincian = createdKdTran;
 
-      const bulkPayload = {
-        items: items.map((item, idx) => ({
+      const detailRows = items.map((item, idx) => ({
           no_tran: parseInt(String(createdKdTran), 10),
           NO_URUT: idx + 1,
           KD_BR: item.kd_br,
@@ -1300,33 +1358,16 @@ export default function OrderKasirPage() {
           subtotal: Math.round(item.harga * item.qty),
           kd: item.kd,
           nama_br: item.nama,
-        })),
-      };
+        }));
 
-      const resDetail = await fetch(`${apiUrl}/detail-po-plg/bulk`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(bulkPayload),
+      await savePODetails({
+        apiUrl,
+        token,
+        rows: detailRows,
+        names: items.map((item) => item.nama),
+        onProgress: (saved, total) => setSaveProgress({ saved, total }),
       });
-
-      if (resDetail.status === 401) {
-        router.replace("/login");
-        return;
-      }
-
-      const resultDetail = await resDetail.json();
-      if (
-        !resDetail.ok ||
-        (resultDetail.success !== undefined && !resultDetail.success)
-      ) {
-        throw new Error(
-          resultDetail.message || "Gagal menyimpan rincian pesanan PO"
-        );
-      }
+      headerTanpaRincian = null;
 
       const waMessage = [
         "*INFO PESANAN BARU (PO)*",
@@ -1363,8 +1404,12 @@ export default function OrderKasirPage() {
 
       window.open(waUrl, "_blank", "noopener,noreferrer");
     } catch (err: any) {
+      const reason =
+        err.message || "Terjadi kesalahan koneksi saat menyimpan pesanan.";
       setErrorMsg(
-        err.message || "Terjadi kesalahan koneksi saat menyimpan pesanan."
+        headerTanpaRincian
+          ? await rollbackPO(apiUrl, token, headerTanpaRincian, reason)
+          : reason
       );
     } finally {
       setLoading(false);
@@ -1389,6 +1434,8 @@ export default function OrderKasirPage() {
       <Head>
         <title>Order Kasir PO - Naripo</title>
       </Head>
+      {loading && <SavingOverlay progress={saveProgress} />}
+      <UndoToast info={undoInfo} onClose={closeUndo} />
 
       <div className="w-full px-2.5 sm:px-5 lg:px-8 py-3 sm:py-5 min-h-screen text-xs space-y-3 pb-24">
         <div className="flex items-center justify-between bg-slate-900 text-white rounded-2xl px-3.5 py-2.5 shadow-sm">
@@ -1963,128 +2010,26 @@ export default function OrderKasirPage() {
         )}
 
         {/* DAFTAR BARANG KASIR */}
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-          {items.length === 0 ? (
-            <div className="py-10 px-4 text-center text-slate-400 text-xs">
-              Belum ada barang. Scan barcode atau ketik nama/kode barang di atas.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-[11px] sm:text-xs lg:text-[13px]">
-                <thead>
-                  <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-semibold">
-                    <th className="p-2 w-10 text-center">No</th>
-                    <th className="p-2 min-w-[160px]">Nama Barang</th>
-                    <th className="p-2 w-32 sm:w-44 lg:w-56">Varian / Rasa</th>
-                    <th className="p-2 w-28 text-center">Qty</th>
-                    <th className="p-2 w-24 text-right">Harga</th>
-                    <th className="p-2 w-28 text-right">Subtotal</th>
-                    <th className="p-2 w-10 text-center"></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {items.map((item, idx) => (
-                    <tr key={item.kd_br} className="hover:bg-blue-50/40">
-                      <td className="p-2 text-center font-mono text-slate-500">
-                        {idx + 1}
-                      </td>
-                      <td className="p-2">
-                        <p className="font-bold text-slate-800 leading-snug">
-                          {item.nama}
-                        </p>
-                        <p className="text-[10px] text-slate-400 font-mono">
-                          {item.kd_br} • {item.satuan}
-                        </p>
-                      </td>
-                      <td className="p-1.5">
-                        <input
-                          type="text"
-                          maxLength={60}
-                          value={item.rasa}
-                          onChange={(e) =>
-                            updateItemRasa(item.kd_br, e.target.value)
-                          }
-                          placeholder="Varian..."
-                          className="w-full px-2 py-1 text-[11px] sm:text-xs bg-slate-50 border border-slate-300 rounded-md focus:bg-white focus:border-blue-500 focus:outline-none"
-                        />
-                      </td>
-                      <td className="p-1 text-center">
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            focusSearchBox();
-                          }}
-                          className="inline-flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden"
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateItemQty(item.kd_br, item.qty - 1)
-                            }
-                            className="px-2 py-1 bg-slate-100 hover:bg-slate-200 font-bold"
-                          >
-                            <FiMinus className="w-3 h-3" />
-                          </button>
-                          <input
-                            ref={(el) => {
-                              qtyInputRefs.current[item.kd_br] = el;
-                            }}
-                            type="text"
-                            inputMode="numeric"
-                            pattern="[0-9]*"
-                            enterKeyHint="done"
-                            maxLength={4}
-                            value={item.qty}
-                            onFocus={(e) => e.target.select()}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                focusSearchBox();
-                              }
-                            }}
-                            onChange={(e) => {
-                              const n = parseInt(
-                                e.target.value.replace(/\D/g, ""),
-                                10
-                              );
-                              updateItemQty(item.kd_br, isNaN(n) ? 1 : n);
-                            }}
-                            className="w-10 text-center font-mono font-bold text-slate-800 focus:bg-blue-50 focus:outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateItemQty(item.kd_br, item.qty + 1)
-                            }
-                            className="px-2 py-1 bg-slate-100 hover:bg-slate-200 font-bold"
-                          >
-                            <FiPlus className="w-3 h-3" />
-                          </button>
-                        </form>
-                      </td>
-                      <td className="p-2 text-right font-mono text-slate-600">
-                        {item.harga.toLocaleString("id-ID")}
-                      </td>
-                      <td className="p-2 text-right font-mono font-bold text-slate-900">
-                        {(item.harga * item.qty).toLocaleString("id-ID")}
-                      </td>
-                      <td className="p-1.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => removeItem(item.kd_br)}
-                          className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
-                          title="Hapus"
-                        >
-                          <FiTrash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+        {items.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200 py-10 px-4 text-center text-slate-500 text-xs">
+            Belum ada barang. Scan barcode atau ketik nama/kode barang di atas.
+          </div>
+        ) : (
+          <CartItemList
+            rows={items}
+            onQtyChange={updateItemQty}
+            onRasaChange={updateItemRasa}
+            onAddRasa={addRasaLine}
+            onRemove={removeItem}
+            onQtyDone={focusSearchBox}
+            qtyRef={(lineId, el) => {
+              qtyInputRefs.current[lineId] = el;
+            }}
+            rasaRef={(lineId, el) => {
+              rasaInputRefs.current[lineId] = el;
+            }}
+          />
+        )}
 
         {/* TGL KIRIM, CATATAN & GRAND TOTAL */}
         <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-3 shadow-xs">
@@ -2107,6 +2052,7 @@ export default function OrderKasirPage() {
               </label>
               <input
                 type="text"
+                maxLength={150}
                 value={catatan}
                 onChange={(e) => setCatatan(e.target.value)}
                 placeholder="Catatan pesanan (opsional)..."

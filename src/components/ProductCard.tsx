@@ -17,6 +17,7 @@ import {
   FiAlertCircle,
   FiMinus,
   FiPlus,
+  FiImage,
 } from "react-icons/fi";
 
 export interface Barang {
@@ -34,6 +35,7 @@ export interface Barang {
 interface ProductCardProps {
   product: Barang;
   isFavorite?: boolean;
+  eagerImage?: boolean;
   onToggleFavorite?: (product: Barang) => Promise<void>;
   onProductUpdated?: (updatedProduct: Barang) => void;
   onSelectProduct?: (product: Barang) => void;
@@ -44,9 +46,16 @@ const isPlaceholderBarcode = (val: string | null | undefined): boolean => {
   return clean === "" || clean === "0" || clean === "-";
 };
 
-export default function ProductCard({
+const KET_BADGES: Record<string, { icon: string; color: string }> = {
+  BARU: { icon: "", color: "bg-amber-600" },
+  NAIK: { icon: "↗ ", color: "bg-red-600" },
+  TURUN: { icon: "↘ ", color: "bg-emerald-700" },
+};
+
+function ProductCard({
   product,
   isFavorite = false,
+  eagerImage = false,
   onToggleFavorite,
   onProductUpdated,
   onSelectProduct,
@@ -86,6 +95,7 @@ export default function ProductCard({
   const [currentGambar, setCurrentGambar] = useState<string | null>(
     product.gambar
   );
+  const [failedImage, setFailedImage] = useState<string | null>(null);
   const [currentBarcode, setCurrentBarcode] =
     useState<string>(initialCleanBarcode);
 
@@ -97,23 +107,22 @@ export default function ProductCard({
   const addToCart = useCartStore(
     (state: any) => state.addToCart || state.addItem
   );
-  const cartItems = useCartStore(
-    (state: any) => state.items || state.cart || state.cartItems || []
+  // Hanya memantau barang ini, supaya semua kartu tidak ikut digambar ulang
+  const kdBr = String(product.kd_br || "").trim();
+  const existingCartItem = useCartStore((state: any) =>
+    state.items.find((item: any) => String(item.product?.kd_br || "").trim() === kdBr)
   );
 
-  const existingCartItem = Array.isArray(cartItems)
-    ? cartItems.find((item: any) => {
-        const p = item?.product || item;
-        return (
-          String(p?.kd_br || item?.kd_br || "").trim() ===
-          String(product.kd_br || "").trim()
-        );
-      })
-    : null;
-
-  const existingCartQty = existingCartItem
-    ? existingCartItem.quantity || existingCartItem.qty || 1
-    : 0;
+  // Jumlah semua varian barang ini di keranjang
+  const existingCartQty = useCartStore((state: any) =>
+    state.items.reduce(
+      (sum: number, item: any) =>
+        String(item.product?.kd_br || "").trim() === kdBr
+          ? sum + (item.quantity || item.qty || 1)
+          : sum,
+      0
+    )
+  );
 
   const price = parseFloat(product.h_anggota) || 0;
   const parsedPreviewQty = Math.max(1, parseInt(qtyInput, 10) || 1);
@@ -554,32 +563,8 @@ export default function ProductCard({
     }
   };
 
-  const renderKetBadge = (ketValue: string) => {
-    const ketClean = (ketValue || "").trim().toUpperCase();
-
-    if (ketClean === "BARU") {
-      return (
-        <span className="inline-flex items-center gap-1 text-[10px] text-amber-600 font-semibold mt-0.5">
-          <span>✨</span> {ketValue}
-        </span>
-      );
-    }
-    if (ketClean === "NAIK") {
-      return (
-        <span className="inline-flex items-center gap-1 text-[10px] text-red-600 font-semibold mt-0.5">
-          <span>↗</span> {ketValue}
-        </span>
-      );
-    }
-    if (ketClean === "TURUN") {
-      return (
-        <span className="inline-flex items-center gap-1 text-[10px] text-green-600 font-semibold mt-0.5">
-          <span>↘</span> {ketValue}
-        </span>
-      );
-    }
-    return null;
-  };
+  const ketClean = (product.ket || "").trim().toUpperCase();
+  const ketBadge = KET_BADGES[ketClean];
 
   return (
     <>
@@ -587,24 +572,39 @@ export default function ProductCard({
         <div>
           <div
             onClick={handleOpenDetail}
-            className="w-full aspect-square bg-gray-100 rounded-lg mb-2 flex items-center justify-center overflow-hidden relative border border-gray-100 cursor-pointer"
+            className="w-full aspect-square bg-white rounded-lg mb-2 flex items-center justify-center overflow-hidden relative border border-gray-100 cursor-pointer"
           >
-            {imageSrc ? (
+            {imageSrc && imageSrc !== failedImage ? (
               <img
+                key={imageSrc}
                 src={imageSrc}
                 alt={product.nama}
+                loading={eagerImage ? "eager" : "lazy"}
+                decoding="async"
                 onError={(e) => {
                   const target = e.currentTarget;
                   if (target.src.includes("/uploads/") && !target.dataset.retried) {
                     target.dataset.retried = "1";
                     target.src = target.src.replace("/uploads/", "/images/");
+                  } else {
+                    setFailedImage(imageSrc);
                   }
                 }}
-                className="object-cover h-full w-full group-hover:scale-105 transition-transform duration-200"
+                className="object-contain h-full w-full group-hover:scale-105 transition-transform duration-200"
               />
             ) : (
-              <span className="text-gray-400 text-[11px] sm:text-xs select-none">
+              <span className="flex flex-col items-center gap-1 text-gray-400 text-[11px] sm:text-xs select-none">
+                <FiImage className="w-6 h-6 text-gray-300" />
                 Tanpa Gambar
+              </span>
+            )}
+
+            {ketBadge && (
+              <span
+                className={`absolute bottom-1.5 left-1.5 z-10 px-2 py-0.5 rounded-full text-[10px] font-bold text-white ${ketBadge.color}`}
+              >
+                {ketBadge.icon}
+                {ketClean}
               </span>
             )}
 
@@ -648,40 +648,36 @@ export default function ProductCard({
             </button>
           </div>
 
-          <div className="flex items-center gap-1 mb-1 flex-wrap">
+          {/* Tinggi baris tetap, supaya semua kartu sejajar */}
+          <div className="flex items-center gap-1 text-[10px] font-semibold h-5">
             {product.kd && (
-              <span className="text-[9px] font-mono font-semibold text-gray-700 bg-gray-100 px-1.5 py-0.5 rounded">
+              <span className="text-gray-600 bg-gray-100 px-1.5 py-0.5 rounded truncate">
                 KD: {product.kd}
               </span>
             )}
-            <span className="text-[9px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">
+            <span className="text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded shrink-0">
               {product.satuan || "DUS"}
             </span>
-            {currentBarcode && (
-              <span className="text-[9px] font-mono text-slate-500 bg-slate-50 px-1 py-0.5 rounded border border-slate-200 flex items-center gap-0.5">
-                <FiMaximize className="w-2.5 h-2.5 text-blue-500" />
-                {currentBarcode}
-              </span>
-            )}
           </div>
+          <p className="text-[10px] font-mono text-gray-500 h-4 mb-0.5 truncate">
+            {currentBarcode}
+          </p>
 
           <h3
             onClick={handleOpenDetail}
-            className="font-bold text-gray-800 text-[11px] sm:text-xs uppercase leading-tight line-clamp-2 h-7 sm:h-8 cursor-pointer hover:text-blue-700"
+            className="font-bold text-gray-800 text-xs sm:text-[13px] uppercase leading-tight line-clamp-2 h-[30px] sm:h-[33px] cursor-pointer hover:text-blue-700"
             title={product.nama}
           >
             {product.nama}
           </h3>
-
-          <div>{renderKetBadge(product.ket)}</div>
         </div>
 
         <div className="mt-2 pt-1.5 border-t border-gray-100 flex items-center justify-between gap-1">
           <div className="min-w-0 flex-1">
-            <p className="text-[9px] text-gray-400 leading-none mb-0.5">
+            <p className="text-[10px] text-gray-500 leading-none mb-1">
               Harga Anggota
             </p>
-            <p className="text-xs sm:text-sm font-extrabold text-blue-700 font-mono truncate leading-tight">
+            <p className="text-[13px] sm:text-[15px] font-extrabold text-blue-700 tabular-nums truncate leading-tight">
               Rp {price.toLocaleString("id-ID")}
             </p>
           </div>
@@ -690,16 +686,16 @@ export default function ProductCard({
             onClick={handleAddToCart}
             type="button"
             title="Tambah ke Keranjang"
-            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center transition shrink-0 active:scale-95 shadow-xs ${
+            className={`w-9 h-9 rounded-lg flex items-center justify-center transition shrink-0 active:scale-95 ${
               isAdded
                 ? "bg-emerald-600 text-white"
                 : "bg-blue-600 hover:bg-blue-700 text-white"
             }`}
           >
             {isAdded ? (
-              <FiCheck className="w-3.5 h-3.5" />
+              <FiCheck className="w-4 h-4" />
             ) : (
-              <FiShoppingCart className="w-3.5 h-3.5" />
+              <FiShoppingCart className="w-4 h-4" />
             )}
           </button>
         </div>
@@ -1224,3 +1220,5 @@ export default function ProductCard({
     </>
   );
 }
+
+export default React.memo(ProductCard);

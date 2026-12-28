@@ -2,10 +2,13 @@ import { useEffect } from "react";
 import type { AppProps } from "next/app";
 import Head from "next/head";
 import "@/styles/globals.css";
+import { rememberCartOwner } from "@/utils/cartOwner";
 import { detectBranchBrand } from "@/components/Layout/Header";
 
 export default function App({ Component, pageProps }: AppProps) {
   useEffect(() => {
+    rememberCartOwner();
+
     if (typeof window !== "undefined") {
       const brand = detectBranchBrand(window.location.hostname);
       const iconLink = document.querySelector<HTMLLinkElement>('link[rel="icon"]');

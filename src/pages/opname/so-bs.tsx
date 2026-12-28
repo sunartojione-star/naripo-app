@@ -5,6 +5,7 @@ import { useRouter } from "next/router";
 import Link from "next/link";
 import Head from "next/head";
 import Layout from "@/components/Layout";
+import { parseSearchPage, useQuickSearch } from "@/hooks/useQuickSearch";
 import {
   FiPlus,
   FiSave,
@@ -86,6 +87,37 @@ type BookStatusFilter = "ALL" | "BELUM GABUNG" | "SUDAH GABUNG";
 
 const QUICK_PAGE_STEP = 5;
 const DRAFT_KEY = "opname_bs_draft_data";
+// Salinan editan yang belum pasti tersimpan di server, satu kunci per No. Buku
+const PENDING_EDIT_PREFIX = "opname_bs_pending_edit_";
+
+interface PendingEditBs {
+  noBuku: string;
+  tanggal: string;
+  penulis: string;
+  penghitung: string;
+  pengawas: string;
+  catatan: string;
+  items: DetailBsItem[];
+}
+
+const readPendingEdit = (key: string): PendingEditBs | null => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) || "null");
+    return parsed?.noBuku && Array.isArray(parsed.items) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const findPendingEdit = (): PendingEditBs | null => {
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith(PENDING_EDIT_PREFIX)) continue;
+    const pending = readPendingEdit(key);
+    if (pending) return pending;
+  }
+  return null;
+};
 
 const getTodayLocalDate = (): string => {
   const now = new Date();
@@ -189,18 +221,11 @@ export default function SoBsPage() {
   const mobileQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const desktopQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const quickOptionRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const quickSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
-  const quickAbortRef = useRef<AbortController | null>(null);
   const bsEndpointRef = useRef<string>("bs");
   const bsMasterMapRef = useRef<Map<string, BarangBs>>(new Map());
   const hasInitialFocusedRef = useRef(false);
 
   // Quick Search / Barcode
-  const [quickKeyword, setQuickKeyword] = useState("");
-  const [quickResults, setQuickResults] = useState<BarangBs[]>([]);
-  const [quickSearching, setQuickSearching] = useState(false);
   const [showQuickDropdown, setShowQuickDropdown] = useState(false);
   const [quickHighlight, setQuickHighlight] = useState(0);
 
@@ -221,6 +246,31 @@ export default function SoBsPage() {
   const rawApiUrl =
     process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api";
   const apiUrl = rawApiUrl.replace(/\/$/, "");
+
+  const {
+    keyword: quickKeyword,
+    results: quickResults,
+    totalFound: quickTotal,
+    searching: quickSearching,
+    error: quickError,
+    hasMore: quickHasMore,
+    loadingMore: quickLoadingMore,
+    loadMore: loadMoreQuick,
+    change: changeQuickSearch,
+    clear: clearQuickSearch,
+    lookup: lookupQuick,
+  } = useQuickSearch<BarangBs>({
+    fetchPage: (...args) => fetchBarangPage(...args),
+    getCode: getBsCode,
+    getName: getBsName,
+    onPick: (barang) => addItemToList(barang),
+    enabled: isMounted && authChecked,
+  });
+
+  useEffect(() => {
+    setQuickHighlight(0);
+  }, [quickKeyword]);
+
   const MASTER_ENDPOINT = `${apiUrl}/master-opname-bs`;
   const DETAIL_ENDPOINT = `${apiUrl}/detail-opname-bs`;
 
@@ -354,6 +404,33 @@ export default function SoBsPage() {
     setIsMounted(true);
   }, []);
 
+  const restorePendingEdit = (pending: PendingEditBs) => {
+    setFormMode("edit");
+    setEditingNoBuku(pending.noBuku);
+    setNoBuku(pending.noBuku);
+    setNoBukuExists(false);
+    setTanggal(pending.tanggal);
+    setPenulis(pending.penulis);
+    setPenghitung(pending.penghitung);
+    setPengawas(pending.pengawas);
+    setCatatan(pending.catatan);
+    setItems(pending.items);
+    setPreviewData(null);
+    setShowBooksModal(false);
+    setSaveFeedbackModal({
+      type: "warning",
+      title: "Ada Editan Belum Tersimpan",
+      message: `Perubahan SO BS "${pending.noBuku}" (${pending.items.length} item) sebelumnya gagal tersimpan ke server. Datanya sudah dipulihkan dari perangkat ini. Periksa lalu simpan kembali.`,
+    });
+  };
+
+  // Pulihkan editan yang gagal tersimpan (mis. koneksi putus di tengah simpan)
+  useEffect(() => {
+    if (!isMounted || !authChecked) return;
+    const pending = findPendingEdit();
+    if (pending) restorePendingEdit(pending);
+  }, [isMounted, authChecked]);
+
   // Fokus otomatis ke No Buku saat halaman pertama kali dibuka
   useEffect(() => {
     if (isMounted && authChecked && !hasInitialFocusedRef.current) {
@@ -393,10 +470,6 @@ export default function SoBsPage() {
   ]);
 
   useEffect(() => {
-    setQuickHighlight(0);
-  }, [quickResults]);
-
-  useEffect(() => {
     if (!showQuickDropdown) return;
     const el = quickOptionRefs.current[quickHighlight];
     if (el) el.scrollIntoView({ block: "nearest" });
@@ -421,9 +494,6 @@ export default function SoBsPage() {
 
   useEffect(() => {
     return () => {
-      if (quickSearchTimerRef.current)
-        clearTimeout(quickSearchTimerRef.current);
-      quickAbortRef.current?.abort();
       if (html5QrCodeRef.current) {
         try {
           html5QrCodeRef.current.stop();
@@ -686,7 +756,12 @@ export default function SoBsPage() {
         await Promise.all(
           batch.map(async (code) => {
             try {
-              const found = await searchBarangBs(code);
+              const { list: found } = await fetchBarangPage(
+                code,
+                1,
+                50,
+                new AbortController().signal
+              );
               const exact =
                 found.find((b) => getBsCode(b) === code) || found[0];
               if (exact) {
@@ -808,6 +883,13 @@ export default function SoBsPage() {
       return;
     }
 
+    const pending = readPendingEdit(PENDING_EDIT_PREFIX + book.no_buku);
+    if (pending) {
+      saveCurrentCreateDraft();
+      restorePendingEdit(pending);
+      return;
+    }
+
     setLoadingBookDetails(true);
     try {
       const loaded =
@@ -840,6 +922,16 @@ export default function SoBsPage() {
   };
 
   const handleCancelEdit = () => {
+    if (editingNoBuku) {
+      const pendingKey = PENDING_EDIT_PREFIX + editingNoBuku.trim().toUpperCase();
+      if (localStorage.getItem(pendingKey)) {
+        const discard = window.confirm(
+          `Editan "${editingNoBuku}" belum tersimpan dan rinciannya di server mungkin sudah kosong. Yakin ingin membuang salinan di perangkat ini?`
+        );
+        if (!discard) return;
+        localStorage.removeItem(pendingKey);
+      }
+    }
     setFormMode("create");
     setEditingNoBuku(null);
     setNoBukuExists(false);
@@ -867,9 +959,6 @@ export default function SoBsPage() {
   };
 
   const addItemToList = (barang: BarangBs) => {
-    if (quickSearchTimerRef.current) clearTimeout(quickSearchTimerRef.current);
-    quickAbortRef.current?.abort();
-
     const code = getBsCode(barang);
     if (code) {
       bsMasterMapRef.current.set(code, barang);
@@ -889,8 +978,7 @@ export default function SoBsPage() {
     };
 
     setItems((prev) => [...prev, newItem]);
-    setQuickKeyword("");
-    setQuickResults([]);
+    clearQuickSearch();
     setShowQuickDropdown(false);
 
     setTimeout(() => {
@@ -908,10 +996,12 @@ export default function SoBsPage() {
   };
 
   // Cari data BS langsung dari BSController (/bs, fallback ke /bsss bila 404)
-  const searchBarangBs = async (
+  const fetchBarangPage = async (
     keyword: string,
-    signal?: AbortSignal
-  ): Promise<BarangBs[]> => {
+    page: number,
+    limit: number,
+    signal: AbortSignal
+  ) => {
     const token =
       localStorage.getItem("token") || localStorage.getItem("auth_token");
     const headers: Record<string, string> = {
@@ -919,145 +1009,33 @@ export default function SoBsPage() {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     };
 
-    const perPage = 50;
     const candidates = Array.from(
       new Set([bsEndpointRef.current, "bs", "bsss"])
     );
-
-    let activeSlug = bsEndpointRef.current;
-    let firstRes: Response | null = null;
-
     for (const slug of candidates) {
       const res = await fetch(
         `${apiUrl}/${slug}?search=${encodeURIComponent(
           keyword
-        )}&page=1&limit=${perPage}`,
+        )}&page=${page}&limit=${limit}`,
         { headers, signal }
       );
-      if (res.status === 401) {
-        router.replace("/login");
-        return [];
-      }
-      if (res.status !== 404) {
-        activeSlug = slug;
-        bsEndpointRef.current = slug;
-        firstRes = res;
-        break;
-      }
-    }
-
-    if (!firstRes || !firstRes.ok) return [];
-
-    const firstJson = await firstRes.json().catch(() => null);
-    const firstList: BarangBs[] = Array.isArray(firstJson)
-      ? firstJson
-      : Array.isArray(firstJson?.data)
-      ? firstJson.data
-      : [];
-
-    const totalPages = Math.min(
-      Number(
-        firstJson?.pagination?.total_pages ??
-          firstJson?.meta?.last_page ??
-          firstJson?.last_page ??
-          1
-      ) || 1,
-      5
-    );
-
-    if (totalPages <= 1) {
-      firstList.forEach((b) => {
-        const c = getBsCode(b);
-        if (c) bsMasterMapRef.current.set(c, b);
+      if (res.status === 404) continue;
+      if (res.status === 401) router.replace("/login");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      bsEndpointRef.current = slug;
+      const result = parseSearchPage<BarangBs>(await res.json());
+      result.list.forEach((b) => {
+        const code = getBsCode(b);
+        if (code) bsMasterMapRef.current.set(code, b);
       });
-      return firstList;
+      return result;
     }
-
-    const pageNumbers = Array.from(
-      { length: totalPages - 1 },
-      (_, idx) => idx + 2
-    );
-
-    const restPages = await Promise.all(
-      pageNumbers.map(async (page) => {
-        try {
-          const res = await fetch(
-            `${apiUrl}/${activeSlug}?search=${encodeURIComponent(
-              keyword
-            )}&page=${page}&limit=${perPage}`,
-            { headers, signal }
-          );
-          if (!res.ok) return [];
-          const json = await res.json().catch(() => null);
-          return Array.isArray(json)
-            ? json
-            : Array.isArray(json?.data)
-            ? json.data
-            : [];
-        } catch {
-          return [];
-        }
-      })
-    );
-
-    const combined = [...firstList, ...restPages.flat()];
-    const seen = new Set<string>();
-    return combined.filter((b) => {
-      const key = getBsCode(b);
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      bsMasterMapRef.current.set(key, b);
-      return true;
-    });
+    throw new Error("Data BS tidak ditemukan di server");
   };
 
   const handleQuickSearchChange = (keyword: string) => {
-    setQuickKeyword(keyword);
-    const trimmed = keyword.trim();
-
-    if (quickSearchTimerRef.current) clearTimeout(quickSearchTimerRef.current);
-    quickAbortRef.current?.abort();
-
-    if (!trimmed) {
-      setQuickResults([]);
-      setShowQuickDropdown(false);
-      setQuickSearching(false);
-      return;
-    }
-
-    const localMatch = quickResults.find(
-      (b) =>
-        b.barcode?.toLowerCase() === trimmed.toLowerCase() ||
-        getBsCode(b).toLowerCase() === trimmed.toLowerCase()
-    );
-    if (localMatch) {
-      addItemToList(localMatch);
-      return;
-    }
-
-    setQuickSearching(true);
-    setShowQuickDropdown(true);
-
-    quickSearchTimerRef.current = setTimeout(async () => {
-      const controller = new AbortController();
-      quickAbortRef.current = controller;
-      try {
-        const list = await searchBarangBs(trimmed, controller.signal);
-        if (controller.signal.aborted) return;
-        setQuickResults(list);
-
-        const exact = list.find(
-          (b) =>
-            b.barcode?.toLowerCase() === trimmed.toLowerCase() ||
-            getBsCode(b).toLowerCase() === trimmed.toLowerCase()
-        );
-        if (exact) addItemToList(exact);
-      } catch (err: any) {
-        if (err?.name !== "AbortError") console.error(err);
-      } finally {
-        if (!controller.signal.aborted) setQuickSearching(false);
-      }
-    }, 180);
+    changeQuickSearch(keyword);
+    setShowQuickDropdown(Boolean(keyword.trim()));
   };
 
   const handleQuickSearchKeyDown = async (
@@ -1067,6 +1045,7 @@ export default function SoBsPage() {
     if (showQuickDropdown && total > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
+        if (quickHighlight >= total - 1 && quickHasMore) void loadMoreQuick();
         setQuickHighlight((prev) => Math.min(total - 1, prev + 1));
         return;
       }
@@ -1114,9 +1093,9 @@ export default function SoBsPage() {
         addItemToList(quickResults[quickHighlight]);
         return;
       }
-      const list = await searchBarangBs(kw);
-      if (list.length > 0) addItemToList(list[0]);
-      else {
+      const barang = await lookupQuick();
+      if (barang) addItemToList(barang);
+      else if (barang === null) {
         setSaveFeedbackModal({
           type: "warning",
           title: "Barang Tidak Ditemukan",
@@ -1272,6 +1251,8 @@ export default function SoBsPage() {
     const isEdit = formMode === "edit" && editingNoBuku !== null;
     const cleanNoBuku = (isEdit ? editingNoBuku : noBuku).trim().toUpperCase();
 
+    const pendingKey = PENDING_EDIT_PREFIX + cleanNoBuku;
+
     let masterCreatedInThisRun = false;
 
     try {
@@ -1315,23 +1296,6 @@ export default function SoBsPage() {
         masterCreatedInThisRun = true;
       }
 
-      if (isEdit) {
-        const delRes = await fetchWithNoBukuFallback(
-          DETAIL_ENDPOINT,
-          cleanNoBuku,
-          {
-            method: "DELETE",
-            headers: getHeaders(),
-          }
-        );
-        const delJson = await delRes.json().catch(() => null);
-        if (!delRes.ok || delJson?.status === false) {
-          throw new Error(
-            delJson?.message || "Gagal memperbarui detail SO BS lama."
-          );
-        }
-      }
-
       // Sesuai struktur kolom SQL Server Detail_Opname_BS:
       // no_buku, kd_bs, qty, nilai, subtotal, no_urut
       const detailPayload = items.map((it, idx) => ({
@@ -1343,16 +1307,69 @@ export default function SoBsPage() {
         no_urut: idx + 1,
       }));
 
-      const detailRes = await fetch(DETAIL_ENDPOINT, {
-        method: "POST",
-        headers: getHeaders(),
-        body: JSON.stringify(detailPayload),
-      });
-      const detailJson = await detailRes.json().catch(() => null);
-      if (!detailRes.ok || detailJson?.status === false) {
-        throw new Error(
-          detailJson?.message || "Gagal menyimpan Detail SO BS."
-        );
+      const postDetail = async () => {
+        const detailRes = await fetch(DETAIL_ENDPOINT, {
+          method: "POST",
+          headers: getHeaders(),
+          body: JSON.stringify(detailPayload),
+        });
+        const detailJson = await detailRes.json().catch(() => null);
+        if (!detailRes.ok || detailJson?.status === false) {
+          throw new Error(
+            detailJson?.message || "Gagal menyimpan Detail SO BS."
+          );
+        }
+      };
+
+      if (isEdit) {
+        // Rincian lama harus dihapus sebelum yang baru dikirim, jadi simpan
+        // salinan di perangkat dulu. Jika ini gagal, penghapusan tidak dijalankan.
+        try {
+          const pending: PendingEditBs = {
+            noBuku: cleanNoBuku,
+            tanggal,
+            penulis,
+            penghitung,
+            pengawas,
+            catatan,
+            items,
+          };
+          localStorage.setItem(pendingKey, JSON.stringify(pending));
+        } catch {
+          throw new Error(
+            "Memori perangkat penuh, salinan pengaman tidak bisa dibuat. Rincian lama tidak diubah."
+          );
+        }
+
+        const replaceDetail = async () => {
+          const delRes = await fetchWithNoBukuFallback(
+            DETAIL_ENDPOINT,
+            cleanNoBuku,
+            { method: "DELETE", headers: getHeaders() }
+          );
+          const delJson = await delRes.json().catch(() => null);
+          // 404 = rincian sudah kosong, misalnya dari percobaan simpan sebelumnya
+          if (
+            delRes.status !== 404 &&
+            (!delRes.ok || delJson?.status === false)
+          ) {
+            throw new Error(
+              delJson?.message || "Gagal memperbarui detail SO BS lama."
+            );
+          }
+          await postDetail();
+        };
+
+        try {
+          await replaceDetail();
+        } catch (firstErr) {
+          console.error("Simpan detail SO BS gagal, mencoba ulang:", firstErr);
+          await new Promise((r) => setTimeout(r, 1500));
+          await replaceDetail();
+        }
+        localStorage.removeItem(pendingKey);
+      } else {
+        await postDetail();
       }
 
       const savedCount = items.length;
@@ -1395,7 +1412,11 @@ export default function SoBsPage() {
       setSaveFeedbackModal({
         type: "error",
         title: isEdit ? "Gagal Memperbarui" : "Gagal Menyimpan",
-        message: err?.message || "Terjadi kesalahan koneksi ke server.",
+        message:
+          (err?.message || "Terjadi kesalahan koneksi ke server.") +
+          (isEdit && localStorage.getItem(pendingKey)
+            ? " Editan Anda aman tersimpan di perangkat ini. Tekan Simpan lagi setelah koneksi normal."
+            : ""),
       });
     } finally {
       setLoading(false);
@@ -1733,8 +1754,7 @@ export default function SoBsPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setQuickKeyword("");
-                      setQuickResults([]);
+                      clearQuickSearch();
                       setShowQuickDropdown(false);
                     }}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
@@ -2055,7 +2075,7 @@ export default function SoBsPage() {
                     <p className="text-[11px] text-amber-100">
                       {quickSearching
                         ? "Sedang mencari data BS..."
-                        : `Ditemukan ${quickResults.length} barang BS`}
+                        : `Ditemukan ${quickTotal} barang BS`}
                     </p>
                   </div>
                 </div>
@@ -2088,8 +2108,7 @@ export default function SoBsPage() {
                       <button
                         type="button"
                         onClick={() => {
-                          setQuickKeyword("");
-                          setQuickResults([]);
+                          clearQuickSearch();
                           modalQuickInputRef.current?.focus();
                         }}
                         className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
@@ -2116,10 +2135,32 @@ export default function SoBsPage() {
               </div>
 
               {/* Daftar Hasil Pencarian (Scrollable Penuh) */}
-              <div className="flex-1 overflow-y-auto p-2.5 sm:p-3 space-y-1.5 bg-white">
+              <div
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  if (
+                    quickHasMore &&
+                    el.scrollHeight - el.scrollTop - el.clientHeight < 300
+                  ) {
+                    void loadMoreQuick();
+                  }
+                }}
+                className="flex-1 overflow-y-auto p-2.5 sm:p-3 space-y-1.5 bg-white"
+              >
                 {quickSearching ? (
                   <div className="py-12 text-center text-slate-500 text-xs sm:text-sm">
                     Mencari barang BS...
+                  </div>
+                ) : quickError ? (
+                  <div className="py-12 text-center text-slate-600 text-xs sm:text-sm space-y-3">
+                    <p>Pencarian gagal, koneksi ke server bermasalah.</p>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickSearchChange(quickKeyword)}
+                      className="px-4 py-2 rounded-lg bg-slate-800 text-white font-bold"
+                    >
+                      Coba Lagi
+                    </button>
                   </div>
                 ) : quickResults.length === 0 ? (
                   <div className="py-12 text-center text-slate-500 text-xs sm:text-sm">
@@ -2169,6 +2210,16 @@ export default function SoBsPage() {
                       </div>
                     );
                   })
+                )}
+                {quickHasMore && !quickSearching && (
+                  <button
+                    type="button"
+                    onClick={() => void loadMoreQuick()}
+                    disabled={quickLoadingMore}
+                    className="w-full py-3 text-xs sm:text-sm font-bold text-slate-600 hover:bg-slate-50 rounded-xl"
+                  >
+                    {quickLoadingMore ? "Memuat..." : "Tampilkan lebih banyak"}
+                  </button>
                 )}
               </div>
 

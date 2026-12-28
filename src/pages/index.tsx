@@ -6,6 +6,9 @@ import { useRouter } from "next/router";
 import Layout from "@/components/Layout";
 import ProductCard, { Barang } from "@/components/ProductCard";
 import ProductDetailModal from "@/components/ProductDetailModal";
+import ProductGridSkeleton, {
+  PRODUCT_GRID_CLASS,
+} from "@/components/ProductGridSkeleton";
 import {
   FiBox,
   FiArrowRight,
@@ -83,6 +86,28 @@ export default function Home() {
   useEffect(() => {
     if (!isMounted || isKaryawan) return;
 
+    const fetchFavorites = async (token: string) => {
+      try {
+        const res = await fetch(`${apiUrl}/favorites`, {
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        });
+        if (!res.ok) return;
+        const result = await res.json();
+        if (result.success && Array.isArray(result.data)) {
+          setFavoriteKdBrs(
+            new Set<string>(
+              result.data.map((favItem: { kd_br: string }) => favItem.kd_br)
+            )
+          );
+        }
+      } catch (err) {
+        console.error("Gagal mengambil favorit:", err);
+      }
+    };
+
     const fetchData = async () => {
       setLoadingProducts(true);
       setErrorProducts("");
@@ -94,6 +119,9 @@ export default function Home() {
         setLoadingProducts(false);
         return;
       }
+
+      // Favorit diambil bersamaan supaya tidak menahan tampilan produk
+      fetchFavorites(token);
 
       try {
         const resProducts = await fetch(
@@ -131,25 +159,6 @@ export default function Home() {
         }
 
         setNewProducts(prodList);
-
-        const resFav = await fetch(`${apiUrl}/favorites`, {
-          headers: {
-            Accept: "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-        });
-
-        if (resFav.ok) {
-          const resultFav = await resFav.json();
-          if (resultFav.success && Array.isArray(resultFav.data)) {
-            const favSet = new Set<string>(
-              resultFav.data.map(
-                (favItem: { kd_br: string }) => favItem.kd_br
-              )
-            );
-            setFavoriteKdBrs(favSet);
-          }
-        }
       } catch (err: any) {
         console.error("Gagal mengambil data:", err);
         setErrorProducts(err?.message || "Gagal terhubung ke server.");
@@ -308,7 +317,7 @@ export default function Home() {
           <section className="w-full bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 text-white rounded-xl p-3 sm:p-6 mb-4 sm:mb-8 shadow-sm relative overflow-hidden">
             <div className="w-full flex flex-col items-center relative z-10">
               {/* BARIS ATAS: BELANJA SEKARANG + ORDER KASIR */}
-              <div className="w-full max-w-md mb-2 sm:mb-3 grid grid-cols-2 gap-1.5 sm:gap-3">
+              <div className="w-full mb-1.5 sm:mb-3 grid grid-cols-2 gap-1.5 sm:gap-3">
                 <Link
                   href="/products"
                   className="bg-white text-blue-700 px-3 py-2 rounded-lg font-bold hover:bg-blue-50 transition shadow-sm flex items-center justify-center gap-1.5 group text-[11px] sm:text-xs active:scale-95"
@@ -509,9 +518,7 @@ export default function Home() {
             </div>
 
             {loadingProducts ? (
-              <div className="flex justify-center items-center py-12">
-                <div className="animate-spin rounded-full h-7 w-7 border-b-2 border-blue-600"></div>
-              </div>
+              <ProductGridSkeleton count={8} />
             ) : needsLogin ? (
               <div className="text-center py-8 px-4 bg-white rounded-xl border border-gray-100 shadow-xs">
                 <p className="text-xs sm:text-sm text-gray-600 mb-3">
@@ -536,11 +543,12 @@ export default function Home() {
                 </p>
               </div>
             ) : (
-              <div className="w-full grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-4">
-                {newProducts.map((product) => (
+              <div className={PRODUCT_GRID_CLASS}>
+                {newProducts.map((product, index) => (
                   <ProductCard
                     key={product.kd_br}
                     product={product}
+                    eagerImage={index < 6}
                     isFavorite={favoriteKdBrs.has(product.kd_br)}
                     onToggleFavorite={handleToggleFavorite}
                     onSelectProduct={setSelectedProduct}

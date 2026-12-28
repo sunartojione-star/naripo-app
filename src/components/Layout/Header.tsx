@@ -667,7 +667,7 @@ export default function Header() {
       </header>
 
       {/* BOTTOM NAVIGATION BAR PERMANEN KHUSUS HP & TABLET */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-gray-200 shadow-[0_-2px_10px_rgba(0,0,0,0.06)]">
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-50 bg-white pb-[env(safe-area-inset-bottom)] border-t border-gray-200 shadow-[0_-2px_10px_rgba(0,0,0,0.06)]">
         <div className="w-full flex items-center justify-around h-14 px-1">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -690,7 +690,7 @@ export default function Header() {
                     item.active ? "stroke-[2.5]" : ""
                   }`}
                 />
-                <span className="text-[9px] sm:text-[10px] leading-none truncate max-w-full px-0.5">
+                <span className="text-[9px] sm:text-[10px] leading-snug truncate max-w-full px-0.5">
                   {item.label}
                 </span>
               </Link>
@@ -734,7 +734,7 @@ export default function Header() {
                   }`}
                 />
               )}
-              <span className="text-[9px] sm:text-[10px] leading-none truncate">
+              <span className="text-[9px] sm:text-[10px] leading-snug truncate">
                 Akun
               </span>
             </button>

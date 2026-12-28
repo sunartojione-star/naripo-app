@@ -79,6 +79,24 @@ export default function Footer() {
 
   const handleLogout = () => {
     try {
+      const token =
+        localStorage.getItem("token") || localStorage.getItem("auth_token");
+      if (token) {
+        const apiUrl = (process.env.NEXT_PUBLIC_API_URL || "/api").replace(
+          /\/$/,
+          ""
+        );
+        // Akhiri sesi di server tanpa menahan pengguna jika sedang offline
+        fetch(`${apiUrl}/logout`, {
+          method: "POST",
+          keepalive: true,
+          headers: {
+            Accept: "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        }).catch(() => {});
+      }
+      localStorage.removeItem("kd_cus");
       localStorage.removeItem("token");
       localStorage.removeItem("auth_token");
       localStorage.removeItem("user");

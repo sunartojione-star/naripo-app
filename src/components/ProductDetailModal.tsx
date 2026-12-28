@@ -162,8 +162,15 @@ export default function ProductDetailModal({
       })
     : null;
 
-  const existingCartQty = existingCartItem
-    ? existingCartItem.quantity || existingCartItem.qty || 1
+  // Jumlah semua varian barang ini di keranjang
+  const existingCartQty = Array.isArray(cartItems)
+    ? cartItems.reduce((sum: number, item: any) => {
+        const p = item?.product || item;
+        return String(p?.kd_br || "").trim() ===
+          String(product.kd_br || "").trim()
+          ? sum + (item.quantity || item.qty || 1)
+          : sum;
+      }, 0)
     : 0;
 
   const handleOpenQtyModal = () => {

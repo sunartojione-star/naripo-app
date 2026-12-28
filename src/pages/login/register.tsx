@@ -14,6 +14,7 @@ import {
   FiArrowRight,
   FiShield,
 } from "react-icons/fi";
+import { claimCartForUser } from "@/utils/cartOwner";
 import { detectBranchBrand, BranchBrand } from "@/components/Layout/Header";
 
 export default function RegisterPage() {
@@ -112,9 +113,12 @@ export default function RegisterPage() {
       localStorage.setItem("token", token);
       if (user) {
         localStorage.setItem("user", JSON.stringify(user));
+        claimCartForUser(user);
         const kdCus = user.kd_cus || formData.kd_cus.trim();
         if (kdCus) {
           localStorage.setItem("kd_cus", String(kdCus).toUpperCase());
+        } else {
+          localStorage.removeItem("kd_cus");
         }
       }
 

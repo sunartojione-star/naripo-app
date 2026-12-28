@@ -5,6 +5,7 @@ import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/router";
 import Link from "next/link";
 import Layout from "@/components/Layout";
+import { parseSearchPage, useQuickSearch } from "@/hooks/useQuickSearch";
 import {
   FiPlus,
   FiSave,
@@ -290,15 +291,8 @@ export default function HalamanOpname() {
   const mobileQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const desktopQtyInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const quickOptionRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const quickSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null
-  );
-  const quickAbortRef = useRef<AbortController | null>(null);
 
   // Input Cepat / Barcode Scanner State
-  const [quickKeyword, setQuickKeyword] = useState<string>("");
-  const [quickResults, setQuickResults] = useState<Barang[]>([]);
-  const [quickSearching, setQuickSearching] = useState<boolean>(false);
   const [showQuickDropdown, setShowQuickDropdown] = useState<boolean>(false);
   const [quickHighlight, setQuickHighlight] = useState<number>(0);
 
@@ -322,6 +316,31 @@ export default function HalamanOpname() {
   const rawApiUrl =
     process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api";
   const apiUrl = rawApiUrl.replace(/\/$/, "");
+
+  const {
+    keyword: quickKeyword,
+    results: quickResults,
+    totalFound: quickTotal,
+    searching: quickSearching,
+    error: quickError,
+    hasMore: quickHasMore,
+    loadingMore: quickLoadingMore,
+    loadMore: loadMoreQuick,
+    change: changeQuickSearch,
+    clear: clearQuickSearch,
+    lookup: lookupQuick,
+  } = useQuickSearch<Barang>({
+    fetchPage: (...args) => fetchBarangPage(...args),
+    getCode: (b) => String(b.kd_br || ""),
+    getName: (b) => String(b.nama || ""),
+    onPick: (barang) => addItemToKeranjang(barang),
+    enabled: isMounted && authChecked,
+  });
+
+  useEffect(() => {
+    setQuickHighlight(0);
+  }, [quickKeyword]);
+
   const baseServerUrl = apiUrl.replace(/\/api\/?$/, "");
 
   const triggerSlashWarning = () => {
@@ -518,10 +537,6 @@ export default function HalamanOpname() {
   ]);
 
   useEffect(() => {
-    setQuickHighlight(0);
-  }, [quickResults]);
-
-  useEffect(() => {
     if (!showQuickDropdown) return;
     const el = quickOptionRefs.current[quickHighlight];
     if (el) {
@@ -548,13 +563,9 @@ export default function HalamanOpname() {
 
   useEffect(() => {
     return () => {
-      if (quickSearchTimerRef.current) {
-        clearTimeout(quickSearchTimerRef.current);
-      }
       if (slashWarnTimerRef.current) {
         clearTimeout(slashWarnTimerRef.current);
       }
-      quickAbortRef.current?.abort();
       if (html5QrCodeRef.current) {
         try {
           html5QrCodeRef.current.stop();
@@ -753,8 +764,7 @@ export default function HalamanOpname() {
     setEditingNoBuku(null);
     setNoBukuExists(false);
     setStage1ExistsForP2(null);
-    setQuickKeyword("");
-    setQuickResults([]);
+    clearQuickSearch();
     setShowQuickDropdown(false);
     setItemListSearch("");
     applyDraftFromStorage(opnameStage);
@@ -858,17 +868,25 @@ export default function HalamanOpname() {
               );
               const seenCodes = new Set<string>();
 
-              loadedItems = loadedItems.map((item) => {
+              // Angka ACC adalah total per barang. Jika barang tercatat di
+              // beberapa baris, gabungkan jadi satu baris agar tidak dobel.
+              loadedItems = loadedItems.flatMap((item) => {
                 const code = item.kd_br.trim();
-                seenCodes.add(code);
                 const accEntry = accByCode.get(code);
-                if (!accEntry) return item;
+                if (!accEntry) {
+                  seenCodes.add(code);
+                  return [item];
+                }
+                if (seenCodes.has(code)) return [];
+                seenCodes.add(code);
                 appliedAccCount += 1;
-                return {
-                  ...item,
-                  qty: accEntry.qty,
-                  sub_total: item.hpp * accEntry.qty,
-                };
+                return [
+                  {
+                    ...item,
+                    qty: accEntry.qty,
+                    sub_total: item.hpp * accEntry.qty,
+                  },
+                ];
               });
 
               for (const accEntry of parsed.items) {
@@ -885,6 +903,11 @@ export default function HalamanOpname() {
                   sub_total: accEntry.hpp * accEntry.qty,
                 });
               }
+
+              loadedItems = loadedItems.map((item, idx) => ({
+                ...item,
+                no_urut: idx + 1,
+              }));
 
               localStorage.removeItem(PENDING_ACC_STORAGE_KEY);
             }
@@ -1065,8 +1088,7 @@ export default function HalamanOpname() {
     setDeleteBookTarget(null);
     setNoBukuExists(false);
     setStage1ExistsForP2(null);
-    setQuickKeyword("");
-    setQuickResults([]);
+    clearQuickSearch();
     setShowQuickDropdown(false);
     setItemListSearch("");
 
@@ -1191,11 +1213,6 @@ export default function HalamanOpname() {
   };
 
   const addItemToKeranjang = (barang: Barang) => {
-    if (quickSearchTimerRef.current) {
-      clearTimeout(quickSearchTimerRef.current);
-    }
-    quickAbortRef.current?.abort();
-
     const targetIndex = items.length;
     const hpp = getBarangHppTerakhir(barang);
 
@@ -1211,8 +1228,7 @@ export default function HalamanOpname() {
 
     setItems((prev) => [...prev, newItem]);
     setItemListSearch("");
-    setQuickKeyword("");
-    setQuickResults([]);
+    clearQuickSearch();
     setShowQuickDropdown(false);
 
     setTimeout(() => {
@@ -1233,147 +1249,33 @@ export default function HalamanOpname() {
     }, 60);
   };
 
-  const fetchAllMatchingBarangs = async (
+  const fetchBarangPage = async (
     keyword: string,
-    signal?: AbortSignal
-  ): Promise<Barang[]> => {
+    page: number,
+    limit: number,
+    signal: AbortSignal
+  ) => {
     const token =
       localStorage.getItem("token") || localStorage.getItem("auth_token");
-    const perPage = 200;
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    };
-
-    const firstRes = await fetch(
-      `${apiUrl}/barangs?search=${encodeURIComponent(
-        keyword
-      )}&page=1&limit=${perPage}`,
-      { headers, signal }
+    const searchParam = keyword ? `search=${encodeURIComponent(keyword)}&` : "";
+    const res = await fetch(
+      `${apiUrl}/barangs?${searchParam}page=${page}&limit=${limit}`,
+      {
+        signal,
+        headers: {
+          Accept: "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      }
     );
-
-    if (firstRes.status === 401) {
-      router.replace("/login");
-      return [];
-    }
-
-    const firstJson = await firstRes.json();
-    if (!firstRes.ok) return [];
-
-    const firstList: Barang[] = Array.isArray(firstJson)
-      ? firstJson
-      : Array.isArray(firstJson?.data)
-      ? firstJson.data
-      : [];
-
-    const totalPages =
-      Number(
-        firstJson?.pagination?.total_pages ??
-          firstJson?.meta?.last_page ??
-          firstJson?.last_page ??
-          1
-      ) || 1;
-
-    if (totalPages <= 1) {
-      return firstList;
-    }
-
-    const pageNumbers = Array.from(
-      { length: totalPages - 1 },
-      (_, idx) => idx + 2
-    );
-
-    const restPages = await Promise.all(
-      pageNumbers.map(async (page) => {
-        try {
-          const res = await fetch(
-            `${apiUrl}/barangs?search=${encodeURIComponent(
-              keyword
-            )}&page=${page}&limit=${perPage}`,
-            { headers, signal }
-          );
-          if (!res.ok) return [];
-          const json = await res.json();
-          return Array.isArray(json)
-            ? json
-            : Array.isArray(json?.data)
-            ? json.data
-            : [];
-        } catch {
-          return [];
-        }
-      })
-    );
-
-    const combined = [...firstList, ...restPages.flat()];
-    const seen = new Set<string>();
-    return combined.filter((b) => {
-      const key = String(b?.kd_br || "").trim();
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    if (res.status === 401) router.replace("/login");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return parseSearchPage<Barang>(await res.json());
   };
 
   const handleQuickSearchChange = (keyword: string) => {
-    setQuickKeyword(keyword);
-    const trimmed = keyword.trim();
-
-    if (quickSearchTimerRef.current) {
-      clearTimeout(quickSearchTimerRef.current);
-    }
-    quickAbortRef.current?.abort();
-
-    if (!trimmed) {
-      setQuickResults([]);
-      setShowQuickDropdown(false);
-      setQuickSearching(false);
-      return;
-    }
-
-    const localMatch = quickResults.find(
-      (b) =>
-        b.barcode?.toLowerCase() === trimmed.toLowerCase() ||
-        b.kd_br.toLowerCase() === trimmed.toLowerCase()
-    );
-
-    if (localMatch) {
-      addItemToKeranjang(localMatch);
-      return;
-    }
-
-    setQuickSearching(true);
-    setShowQuickDropdown(true);
-
-    quickSearchTimerRef.current = setTimeout(async () => {
-      const controller = new AbortController();
-      quickAbortRef.current = controller;
-
-      try {
-        const list = await fetchAllMatchingBarangs(trimmed, controller.signal);
-        if (controller.signal.aborted) return;
-
-        setQuickResults(list);
-
-        const exactMatch = list.find(
-          (b) =>
-            b.barcode?.toLowerCase() === trimmed.toLowerCase() ||
-            b.kd_br.toLowerCase() === trimmed.toLowerCase()
-        );
-
-        if (exactMatch) {
-          addItemToKeranjang(exactMatch);
-        }
-      } catch (err: any) {
-        if (err?.name !== "AbortError") {
-          console.error("Gagal cari barang cepat:", err);
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setQuickSearching(false);
-        }
-      }
-    }, 150);
+    changeQuickSearch(keyword);
+    setShowQuickDropdown(Boolean(keyword.trim()));
   };
 
   const handleQuickSearchKeyDown = async (
@@ -1384,6 +1286,7 @@ export default function HalamanOpname() {
     if (showQuickDropdown && total > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
+        if (quickHighlight >= total - 1 && quickHasMore) void loadMoreQuick();
         setQuickHighlight((prev) => Math.min(total - 1, prev + 1));
         return;
       }
@@ -1443,25 +1346,14 @@ export default function HalamanOpname() {
         return;
       }
 
-      try {
-        const list = await fetchAllMatchingBarangs(kw);
-        if (list.length > 0) {
-          const matched =
-            list.find(
-              (b) =>
-                b.barcode?.toLowerCase() === kw.toLowerCase() ||
-                b.kd_br.toLowerCase() === kw.toLowerCase()
-            ) || list[0];
-          addItemToKeranjang(matched);
-        } else {
-          setSaveFeedbackModal({
-            type: "warning",
-            title: "Barang Tidak Ditemukan",
-            message: `Barang dengan barcode/kode "${kw}" tidak ditemukan.`,
-          });
-        }
-      } catch (err) {
-        console.error(err);
+      const barang = await lookupQuick();
+      if (barang) addItemToKeranjang(barang);
+      else if (barang === null) {
+        setSaveFeedbackModal({
+          type: "warning",
+          title: "Barang Tidak Ditemukan",
+          message: `Barang dengan nama/barcode/kode "${kw}" tidak ditemukan.`,
+        });
       }
     }
   };
@@ -2427,8 +2319,7 @@ export default function HalamanOpname() {
                   <button
                     type="button"
                     onClick={() => {
-                      setQuickKeyword("");
-                      setQuickResults([]);
+                      clearQuickSearch();
                       setShowQuickDropdown(false);
                     }}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
@@ -2972,7 +2863,7 @@ export default function HalamanOpname() {
                     <p className="text-[11px] text-white/80">
                       {quickSearching
                         ? "Sedang mencari barang..."
-                        : `Ditemukan ${quickResults.length} barang`}
+                        : `Ditemukan ${quickTotal} barang`}
                     </p>
                   </div>
                 </div>
@@ -3007,8 +2898,7 @@ export default function HalamanOpname() {
                       <button
                         type="button"
                         onClick={() => {
-                          setQuickKeyword("");
-                          setQuickResults([]);
+                          clearQuickSearch();
                           modalQuickInputRef.current?.focus();
                         }}
                         className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1"
@@ -3035,10 +2925,32 @@ export default function HalamanOpname() {
               </div>
 
               {/* Daftar Hasil Pencarian (Scrollable Penuh) */}
-              <div className="flex-1 overflow-y-auto p-2.5 sm:p-3 space-y-1.5 bg-white">
+              <div
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  if (
+                    quickHasMore &&
+                    el.scrollHeight - el.scrollTop - el.clientHeight < 300
+                  ) {
+                    void loadMoreQuick();
+                  }
+                }}
+                className="flex-1 overflow-y-auto p-2.5 sm:p-3 space-y-1.5 bg-white"
+              >
                 {quickSearching ? (
                   <div className="py-12 text-center text-slate-500 text-xs sm:text-sm">
-                    Mencari semua barang...
+                    Mencari barang...
+                  </div>
+                ) : quickError ? (
+                  <div className="py-12 text-center text-slate-600 text-xs sm:text-sm space-y-3">
+                    <p>Pencarian gagal, koneksi ke server bermasalah.</p>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickSearchChange(quickKeyword)}
+                      className="px-4 py-2 rounded-lg bg-slate-800 text-white font-bold"
+                    >
+                      Coba Lagi
+                    </button>
                   </div>
                 ) : quickResults.length === 0 ? (
                   <div className="py-12 text-center text-slate-500 text-xs sm:text-sm">
@@ -3091,6 +3003,16 @@ export default function HalamanOpname() {
                       </div>
                     );
                   })
+                )}
+                {quickHasMore && !quickSearching && (
+                  <button
+                    type="button"
+                    onClick={() => void loadMoreQuick()}
+                    disabled={quickLoadingMore}
+                    className="w-full py-3 text-xs sm:text-sm font-bold text-slate-600 hover:bg-slate-50 rounded-xl"
+                  >
+                    {quickLoadingMore ? "Memuat..." : "Tampilkan lebih banyak"}
+                  </button>
                 )}
               </div>
 

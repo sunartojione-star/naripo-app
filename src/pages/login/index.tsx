@@ -12,6 +12,7 @@ import {
   FiArrowRight,
   FiShield,
 } from "react-icons/fi";
+import { claimCartForUser } from "@/utils/cartOwner";
 import { detectBranchBrand, BranchBrand } from "@/components/Layout/Header";
 
 export default function LoginPage() {
@@ -90,9 +91,12 @@ export default function LoginPage() {
 
       if (user) {
         localStorage.setItem("user", JSON.stringify(user));
+        claimCartForUser(user);
         const kdCus = user.kd_cus || user.kdCus || user.username || "";
         if (kdCus) {
           localStorage.setItem("kd_cus", String(kdCus).toUpperCase());
+        } else {
+          localStorage.removeItem("kd_cus");
         }
       }
 

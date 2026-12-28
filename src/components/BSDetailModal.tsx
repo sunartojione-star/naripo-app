@@ -110,18 +110,21 @@ export default function BSDetailModal({
 
   const commitAddToCart = () => {
     if (typeof addToCart === "function") {
-      addToCart({
-        ...product,
-        kd_bs: product.kd_bs,
-        nama: product.nama,
-        nilai_anggota: product.nilai_anggota,
-        merk: product.merk,
-        nilai_pcs: product.nilai_pcs,
-        barcode: product.barcode,
-        gambar: product.gambar,
-        qty: parsedQty,
-        quantity: parsedQty,
-      });
+      addToCart(
+        {
+          ...product,
+          kd_bs: product.kd_bs,
+          nama: product.nama,
+          nilai_anggota: product.nilai_anggota,
+          merk: product.merk,
+          nilai_pcs: product.nilai_pcs,
+          barcode: product.barcode,
+          gambar: product.gambar,
+          qty: parsedQty,
+          quantity: parsedQty,
+        },
+        parsedQty
+      );
     }
     setIsAdded(true);
     setTimeout(() => setIsAdded(false), 1500);

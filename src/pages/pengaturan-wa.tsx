@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Head from "next/head";
 import { useRouter } from "next/router";
 import Layout from "@/components/Layout";
@@ -22,8 +22,9 @@ import {
   saveAdminWAList,
   normalizePhoneWA,
   buildWhatsAppUrl,
-  fetchSettingData,
+  loadSetting,
   saveSettingTelp,
+  SettingData,
 } from "@/utils/waHelper";
 
 function normalizeRole(u: any): string {
@@ -44,7 +45,10 @@ export default function PengaturanWAPage() {
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [contacts, setContacts] = useState<AdminWAContact[]>([]);
   const [settingNama, setSettingNama] = useState("");
-  const [settingAlamat, setSettingAlamat] = useState("");
+  // undefined = data toko belum berhasil dibaca dari server
+  const settingRef = useRef<SettingData | null | undefined>(undefined);
+  const [syncing, setSyncing] = useState(true);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [labelInput, setLabelInput] = useState("");
   const [phoneInput, setPhoneInput] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -57,68 +61,68 @@ export default function PengaturanWAPage() {
   const rawApiUrl =
     process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api";
   const apiUrl = rawApiUrl.replace(/\/$/, "");
+  const routerRef = useRef(router);
+  routerRef.current = router;
 
   useEffect(() => {
     let active = true;
 
     const redirectByRole = (role: string) => {
       if (role === "karyawan") {
-        router.replace("/opname");
+        routerRef.current.replace("/opname");
         return true;
       }
       if (role !== "admin" && role !== "pengurus") {
-        router.replace("/");
+        routerRef.current.replace("/");
         return true;
       }
       return false;
     };
 
     const loadSettings = async (token: string) => {
+      // Nomor yang tersimpan di perangkat tampil dulu, lalu dicocokkan
+      // dengan nomor aktif di server.
       const localList = getAdminWAList();
-      const serverSetting = await fetchSettingData(apiUrl, token);
-      if (!active) return;
-
-      if (serverSetting) {
-        setSettingNama(serverSetting.Nama);
-        setSettingAlamat(serverSetting.Alamat);
-
-        if (serverSetting.telp) {
-          const exists = localList.some(
-            (c) => normalizePhoneWA(c.phone) === serverSetting.telp
-          );
-          if (!exists) {
-            const merged = [
-              {
-                id: "server",
-                label: "Admin Utama (Database)",
-                phone: serverSetting.telp,
-                isActive: true,
-              },
-              ...localList.map((c) => ({ ...c, isActive: false })),
-            ];
-            saveAdminWAList(merged);
-            setContacts(merged);
-            return;
-          } else {
-            const synced = localList.map((c) => ({
-              ...c,
-              isActive: normalizePhoneWA(c.phone) === serverSetting.telp,
-            }));
-            saveAdminWAList(synced);
-            setContacts(synced);
-            return;
-          }
-        }
-      }
-
       setContacts(localList);
+      let setting: SettingData | null;
+      try {
+        setting = await loadSetting(apiUrl, token);
+      } catch {
+        if (!active) return;
+        setSyncing(false);
+        setNotice({
+          type: "error",
+          text: "Nomor yang aktif di server belum bisa dibaca. Muat ulang halaman ini.",
+        });
+        return;
+      }
+      if (!active) return;
+      settingRef.current = setting;
+      setSyncing(false);
+      setSettingNama(setting?.Nama || "");
+      if (!setting?.telp) return;
+
+      const telp = setting.telp;
+      const known = localList.some((c) => normalizePhoneWA(c.phone) === telp);
+      const merged = [
+        ...(known
+          ? []
+          : [{ id: "server", label: "Admin Utama", phone: telp, isActive: true }]),
+        ...localList.map((c) => ({
+          ...c,
+          id: !known && c.id === "server" ? `lama-${c.phone}` : c.id,
+          isActive: normalizePhoneWA(c.phone) === telp,
+        })),
+      ];
+      saveAdminWAList(merged);
+      setContacts(merged);
     };
 
     const init = async () => {
       const token =
         localStorage.getItem("token") || localStorage.getItem("auth_token");
       if (!token) {
-        router.replace("/login");
+        routerRef.current.replace("/login");
         return;
       }
 
@@ -131,6 +135,7 @@ export default function PengaturanWAPage() {
           hasLocalRole = true;
           if (redirectByRole(localRole)) return;
           if (active) setIsAuthorized(true);
+          void loadSettings(token);
         }
       } catch {}
 
@@ -142,7 +147,7 @@ export default function PengaturanWAPage() {
           },
         });
         if (meRes.status === 401) {
-          router.replace("/login");
+          routerRef.current.replace("/login");
           return;
         }
         if (meRes.ok) {
@@ -157,17 +162,17 @@ export default function PengaturanWAPage() {
             if (active) setIsAuthorized(true);
           }
         } else if (!hasLocalRole) {
-          router.replace("/");
+          routerRef.current.replace("/");
           return;
         }
       } catch {
         if (!hasLocalRole) {
-          router.replace("/");
+          routerRef.current.replace("/");
           return;
         }
       }
 
-      if (active) {
+      if (active && !hasLocalRole) {
         await loadSettings(token);
       }
     };
@@ -176,22 +181,59 @@ export default function PengaturanWAPage() {
     return () => {
       active = false;
     };
-  }, [apiUrl, router]);
+  }, [apiUrl]);
 
-  const syncToDatabase = async (phone: string) => {
+  /**
+   * Simpan ke server dulu; daftar di perangkat baru berubah bila berhasil.
+   * Nomor yang hanya aktif di perangkat akan ditimpa nomor server saat
+   * pesanan dikirim, jadi kegagalan harus terlihat oleh pengguna.
+   */
+  const saveActive = async (
+    list: AdminWAContact[],
+    contact: AdminWAContact
+  ): Promise<boolean> => {
     const token =
       localStorage.getItem("token") || localStorage.getItem("auth_token");
-    return saveSettingTelp(apiUrl, token, phone, settingNama, settingAlamat);
+    try {
+      if (settingRef.current === undefined) {
+        // Nama & alamat toko ikut dikirim; jangan sampai terkirim kosong.
+        settingRef.current = await loadSetting(apiUrl, token);
+      }
+      const setting = settingRef.current;
+      await saveSettingTelp(
+        apiUrl,
+        token,
+        contact.phone,
+        setting?.Nama,
+        setting?.Alamat
+      );
+    } catch (err: any) {
+      setNotice({
+        type: "error",
+        text: `Nomor belum tersimpan, nomor lama masih dipakai. ${
+          err?.message || ""
+        } Coba lagi.`,
+      });
+      return false;
+    }
+    const next = list.map((c) => ({ ...c, isActive: c.id === contact.id }));
+    setContacts(next);
+    saveAdminWAList(next);
+    setNotice({
+      type: "success",
+      text: `Tersimpan. Pesanan sekarang dikirim ke ${contact.label} (+${contact.phone}).`,
+    });
+    return true;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving || busyId) return;
     setNotice(null);
 
-    const cleanLabel = labelInput.trim() || "Admin";
-    const normalizedPhone = normalizePhoneWA(phoneInput);
-
-    if (normalizedPhone.length < 10) {
+    const label = labelInput.trim() || "Admin";
+    const phone = normalizePhoneWA(phoneInput);
+    if (phone.length < 10 || phone.length > 15) {
       setNotice({
         type: "error",
         text: "Nomor WhatsApp tidak valid. Contoh: 081234567890.",
@@ -199,66 +241,34 @@ export default function PengaturanWAPage() {
       return;
     }
 
+    const contact: AdminWAContact = {
+      id: editingId || String(Date.now()),
+      label,
+      phone,
+      isActive: true,
+    };
+    // Nomor yang sama tidak dicatat dua kali.
+    const others = contacts.filter(
+      (c) => c.id !== contact.id && normalizePhoneWA(c.phone) !== phone
+    );
+
     setSaving(true);
-    let updatedList: AdminWAContact[];
-
-    if (editingId) {
-      // Saat edit, jadikan nomor yang diedit sebagai nomor utama
-      updatedList = contacts.map((item) =>
-        item.id === editingId
-          ? { ...item, label: cleanLabel, phone: normalizedPhone, isActive: true }
-          : { ...item, isActive: false }
-      );
-    } else {
-      // Saat tambah baru, otomatis jadikan nomor baru sebagai nomor utama (Aktif)
-      const newContact: AdminWAContact = {
-        id: String(Date.now()),
-        label: cleanLabel,
-        phone: normalizedPhone,
-        isActive: true,
-      };
-      updatedList = [
-        newContact,
-        ...contacts.map((c) => ({ ...c, isActive: false })),
-      ];
-    }
-
-    setContacts(updatedList);
-    saveAdminWAList(updatedList);
-
-    const okServer = await syncToDatabase(normalizedPhone);
-
-    setNotice({
-      type: "success",
-      text: okServer
-        ? `Nomor ${cleanLabel} (+${normalizedPhone}) aktif sebagai penerima utama di Database.`
-        : `Nomor ${cleanLabel} (+${normalizedPhone}) aktif sebagai penerima utama di perangkat.`,
-    });
-
-    setLabelInput("");
-    setPhoneInput("");
-    setEditingId(null);
+    const ok = await saveActive([contact, ...others], contact);
     setSaving(false);
+    if (ok) {
+      setLabelInput("");
+      setPhoneInput("");
+      setEditingId(null);
+    }
   };
 
   const handleSetActive = async (id: string) => {
-    const updatedList = contacts.map((item) => ({
-      ...item,
-      isActive: item.id === id,
-    }));
-    setContacts(updatedList);
-    saveAdminWAList(updatedList);
-
-    const active = updatedList.find((c) => c.id === id);
-    if (active) {
-      const okServer = await syncToDatabase(active.phone);
-      setNotice({
-        type: "success",
-        text: okServer
-          ? `${active.label} (+${active.phone}) aktif sebagai penerima WA di Database.`
-          : `${active.label} (+${active.phone}) dipilih sebagai penerima WA utama.`,
-      });
-    }
+    const contact = contacts.find((c) => c.id === id);
+    if (!contact || busyId || saving) return;
+    setNotice(null);
+    setBusyId(id);
+    await saveActive(contacts, contact);
+    setBusyId(null);
   };
 
   const handleEdit = (item: AdminWAContact) => {
@@ -266,20 +276,27 @@ export default function PengaturanWAPage() {
     setLabelInput(item.label);
     setPhoneInput(item.phone);
     setNotice(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleDelete = async (id: string) => {
-    const filtered = contacts.filter((item) => item.id !== id);
-    if (filtered.length > 0 && !filtered.some((item) => item.isActive)) {
-      filtered[0].isActive = true;
+  const handleDelete = (item: AdminWAContact) => {
+    if (item.isActive) {
+      setNotice({
+        type: "error",
+        text: `${item.label} sedang dipakai. Pakai nomor lain dulu, baru nomor ini bisa dihapus.`,
+      });
+      return;
     }
-    setContacts(filtered);
-    saveAdminWAList(filtered);
-
-    if (filtered[0]) {
-      await syncToDatabase(filtered[0].phone);
+    if (!window.confirm(`Hapus nomor ${item.label} (+${item.phone})?`)) return;
+    const next = contacts.filter((c) => c.id !== item.id);
+    setContacts(next);
+    saveAdminWAList(next);
+    if (editingId === item.id) {
+      setEditingId(null);
+      setLabelInput("");
+      setPhoneInput("");
     }
-    setNotice({ type: "success", text: "Nomor WA berhasil dihapus." });
+    setNotice({ type: "success", text: `Nomor ${item.label} sudah dihapus.` });
   };
 
   const handleTestWA = (phone: string) => {
@@ -317,10 +334,10 @@ export default function PengaturanWAPage() {
             </div>
             <div>
               <h1 className="font-bold text-slate-800 text-sm sm:text-base">
-                Kelola Nomor WA Admin
+                Nomor WA Admin
               </h1>
               <p className="text-[11px] text-slate-500">
-                {settingNama ? `${settingNama} • ` : ""}Tersimpan ke database Setting
+                {settingNama ? `${settingNama} • ` : ""}Pesanan pelanggan dikirim ke nomor yang sedang dipakai
               </p>
             </div>
           </div>
@@ -356,7 +373,7 @@ export default function PengaturanWAPage() {
           className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs"
         >
           <h2 className="font-bold text-slate-800 text-xs sm:text-sm">
-            {editingId ? "Edit Nomor WA" : "Tambah Nomor WA Baru (Langsung Jadi Utama)"}
+            {editingId ? "Ubah Nomor WA" : "Tambah Nomor WA"}
           </h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -410,23 +427,27 @@ export default function PengaturanWAPage() {
             )}
             <button
               type="submit"
-              disabled={saving}
-              className="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 transition"
+              disabled={saving || busyId !== null}
+              className="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs active:scale-95 transition"
             >
               <FiPlus className="w-4 h-4" />
-              <span>{editingId ? "Simpan Perubahan" : "Simpan & Jadikan Utama"}</span>
+              <span>{saving ? "Menyimpan..." : "Simpan & Pakai Nomor Ini"}</span>
             </button>
           </div>
         </form>
 
         <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs">
           <h2 className="font-bold text-slate-800 text-xs sm:text-sm">
-            Daftar Nomor Tersimpan ({contacts.length})
+            Daftar Nomor ({contacts.length})
           </h2>
+          <p className="text-[11px] text-slate-500">
+            Nomor yang dipakai tersimpan di server dan berlaku untuk semua
+            perangkat. Nomor cadangan hanya tercatat di perangkat ini.
+          </p>
 
           {contacts.length === 0 ? (
             <p className="text-center text-slate-400 text-xs py-6">
-              Belum ada nomor WA admin tersimpan. Tambahkan nomor di atas.
+              {syncing ? "Memuat nomor WA..." : "Belum ada nomor. Tambahkan nomor di atas."}
             </p>
           ) : (
             <div className="space-y-2">
@@ -446,7 +467,7 @@ export default function PengaturanWAPage() {
                       </span>
                       {item.isActive && (
                         <span className="text-[10px] font-bold bg-emerald-600 text-white px-2 py-0.5 rounded-full">
-                          Aktif
+                          Sedang dipakai
                         </span>
                       )}
                     </div>
@@ -460,30 +481,34 @@ export default function PengaturanWAPage() {
                       <button
                         type="button"
                         onClick={() => handleSetActive(item.id)}
-                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] flex items-center gap-1"
+                        disabled={busyId !== null || saving}
+                        className="h-9 px-3 rounded-lg disabled:opacity-60 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] flex items-center gap-1"
                       >
-                        <FiCheck className="w-3.5 h-3.5" /> Pakai
+                        <FiCheck className="w-3.5 h-3.5" />{" "}
+                        {busyId === item.id ? "Menyimpan..." : "Pakai"}
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => handleTestWA(item.phone)}
-                      className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[11px] flex items-center gap-1"
+                      className="h-9 px-3 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[11px] flex items-center gap-1"
                     >
                       <FiMessageCircle className="w-3.5 h-3.5" /> Tes
                     </button>
                     <button
                       type="button"
                       onClick={() => handleEdit(item)}
-                      className="p-1.5 rounded-lg bg-white hover:bg-blue-50 text-blue-600 border border-slate-200"
-                      title="Edit"
+                      aria-label={`Ubah ${item.label}`}
+                      className="flex h-9 w-9 items-center justify-center rounded-lg bg-white hover:bg-blue-50 text-blue-600 border border-slate-200"
+                      title="Ubah"
                     >
                       <FiEdit2 className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleDelete(item.id)}
-                      className="p-1.5 rounded-lg bg-white hover:bg-red-50 text-red-600 border border-slate-200"
+                      onClick={() => handleDelete(item)}
+                      aria-label={`Hapus ${item.label}`}
+                      className="flex h-9 w-9 items-center justify-center rounded-lg bg-white hover:bg-red-50 text-red-600 border border-slate-200"
                       title="Hapus"
                     >
                       <FiTrash2 className="w-3.5 h-3.5" />
