@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useDeferredValue, useState, useEffect, useMemo, useRef } from "react";
 import { useRouter } from "next/router";
 import Head from "next/head";
 import Link from "next/link";
@@ -19,38 +19,11 @@ import {
   FiBox,
   FiLayers,
 } from "react-icons/fi";
-
-interface BarangAktif {
-  kd_br?: string;
-  kd?: string;
-  nama: string;
-  kd_sp?: string;
-  satuan?: string;
-  hpp_terakhir?: string | number;
-  hpp_akhir?: string | number;
-  h_beli?: string | number;
-  harga_beli?: string | number;
-  hpp?: string | number;
-  hpp_beli?: string | number;
-  h_anggota?: string | number;
-  h_boman?: string | number;
-  stok_akhir?: string | number;
-  qty?: string | number;
-  Qty?: string | number;
-  Ket?: string;
-  ket?: string;
-  tgl_beli?: string;
-  tgl_jual?: string;
-  Barcode?: string;
-  barcode?: string;
-  gambar?: string | null;
-  aktif?: string | number | boolean;
-  is_active?: string | number | boolean;
-  status?: string;
-}
+import { ErrorBox, ListSkeleton, Notice, useGoBack } from "@/components/ReportParts";
+import { BarangAktif, isRecordActive, useBarangAktif } from "@/hooks/useBarangAktif";
+import { useReport } from "@/hooks/useReport";
 
 const BATCH_SIZE = 20;
-const CACHE_TTL_MS = 5 * 60 * 1000; // 5 menit
 const PAGE_JUMP_STEP = 8;
 
 function formatRupiah(val: string | number | undefined | null): string {
@@ -104,113 +77,27 @@ function getKetBadgeClass(ketRaw: string): string {
   return "bg-slate-100 text-slate-700 border border-slate-200";
 }
 
-function extractList(json: any): BarangAktif[] {
-  if (Array.isArray(json)) return json;
-  if (Array.isArray(json?.data)) return json.data;
-  if (Array.isArray(json?.data?.data)) return json.data.data;
-  if (Array.isArray(json?.items)) return json.items;
-  return [];
-}
-
-function extractLastPage(json: any): number {
-  const direct =
-    json?.last_page ??
-    json?.lastPage ??
-    json?.total_pages ??
-    json?.totalPages ??
-    json?.meta?.last_page ??
-    json?.meta?.lastPage ??
-    json?.meta?.total_pages ??
-    json?.pagination?.last_page ??
-    json?.pagination?.total_pages ??
-    json?.data?.last_page ??
-    json?.data?.total_pages;
-
-  if (Number(direct) > 0) return Number(direct);
-
-  const total = Number(
-    json?.total ??
-      json?.meta?.total ??
-      json?.pagination?.total ??
-      json?.data?.total ??
-      0
-  );
-  const perPage = Number(
-    json?.per_page ??
-      json?.perPage ??
-      json?.limit ??
-      json?.meta?.per_page ??
-      json?.pagination?.per_page ??
-      json?.data?.per_page ??
-      0
-  );
-
-  if (total > 0 && perPage > 0) {
-    return Math.ceil(total / perPage);
-  }
-
-  return 1;
-}
-
-function extractNextUrl(json: any): string | null {
-  return (
-    json?.next_page_url ??
-    json?.links?.next ??
-    json?.meta?.next_page_url ??
-    json?.pagination?.next_page_url ??
-    json?.data?.next_page_url ??
-    null
-  );
-}
-
-function getItemKey(item: BarangAktif): string {
-  return `${item.kd_br ?? item.kd ?? ""}|${item.Barcode ?? item.barcode ?? ""}|${item.nama ?? ""}`;
-}
-
-function isRecordActive(item: {
-  aktif?: string | number | boolean;
-  is_active?: string | number | boolean;
-  status?: string;
-}): boolean {
-  if (item.aktif !== undefined && item.aktif !== null) {
-    const val = String(item.aktif).trim().toLowerCase();
-    if (
-      val === "0" ||
-      val === "false" ||
-      val === "n" ||
-      val === "tidak" ||
-      val === "nonaktif"
-    ) {
-      return false;
-    }
-  }
-  if (item.is_active !== undefined && item.is_active !== null) {
-    const val = String(item.is_active).trim().toLowerCase();
-    if (val === "0" || val === "false") {
-      return false;
-    }
-  }
-  if (item.status !== undefined && item.status !== null) {
-    const val = String(item.status).trim().toLowerCase();
-    if (val === "nonaktif" || val === "inactive" || val === "tidak aktif") {
-      return false;
-    }
-  }
-  return true;
-}
-
 export default function DetailBarangPage() {
   const router = useRouter();
   const [authChecked, setAuthChecked] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
 
-  const [items, setItems] = useState<BarangAktif[]>([]);
-  const [supplierNames, setSupplierNames] = useState<Record<string, string>>(
-    {}
-  );
-  const [loading, setLoading] = useState(true);
-  const [syncingMore, setSyncingMore] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const { items, complete, busy, error, failedPages, reload } =
+    useBarangAktif(isAdmin);
+  const suppliers = useReport(isAdmin ? "/lap-hutang" : null);
+  const supplierNames = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const row of suppliers.data || []) {
+      if (!isRecordActive(row || {})) continue;
+      const kd = String(row?.kd_sp ?? "").trim().toUpperCase();
+      const nm = String(row?.nama ?? "").trim();
+      if (kd && nm) map[kd] = nm;
+    }
+    return map;
+  }, [suppliers.data]);
+  const goBack = useGoBack();
+  const routerRef = useRef(router);
+  routerRef.current = router;
 
   const [search, setSearch] = useState("");
   const [selectedSupplier, setSelectedSupplier] = useState("");
@@ -224,8 +111,10 @@ export default function DetailBarangPage() {
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
   const [selectedItem, setSelectedItem] = useState<BarangAktif | null>(null);
 
+  // HP memakai gulir halaman, PC memakai gulir di dalam kotak tabel.
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const tableBoxRef = useRef<HTMLDivElement | null>(null);
+  const tableEndRef = useRef<HTMLTableRowElement | null>(null);
   const supplierBoxRef = useRef<HTMLDivElement | null>(null);
   const supplierOptionRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -233,7 +122,6 @@ export default function DetailBarangPage() {
     process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api";
   const apiUrl = rawApiUrl.replace(/\/$/, "");
   const baseHost = apiUrl.replace(/\/api$/, "");
-  const cacheKey = `naripo_detail_barang_aktif_${apiUrl}`;
 
   const getImageUrl = (gambar: string | null | undefined): string | null => {
     if (!gambar) return null;
@@ -256,270 +144,11 @@ export default function DetailBarangPage() {
     return supplierNames[code] || code;
   };
 
-  const saveCache = (
-    data: BarangAktif[],
-    supMap: Record<string, string>
-  ) => {
-    try {
-      sessionStorage.setItem(
-        cacheKey,
-        JSON.stringify({ ts: Date.now(), items: data, supplierNames: supMap })
-      );
-    } catch {
-      // Abaikan jika ukuran melebihi kuota sessionStorage
-    }
-  };
-
-  const fetchSupplierMap = async (
-    token: string,
-    signal: AbortSignal
-  ): Promise<Record<string, string>> => {
-    try {
-      const res = await fetch(`${apiUrl}/lap-hutang`, {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        signal,
-      });
-      if (!res.ok) return {};
-      const json = await res.json().catch(() => null);
-      const list = json?.data ?? json;
-      if (!Array.isArray(list)) return {};
-
-      const map: Record<string, string> = {};
-      for (const row of list) {
-        if (!isRecordActive(row || {})) continue;
-        const kd = String(row?.kd_sp ?? "").trim().toUpperCase();
-        const nm = String(row?.nama ?? "").trim();
-        if (kd && nm) {
-          map[kd] = nm;
-        }
-      }
-      return map;
-    } catch {
-      return {};
-    }
-  };
-
-  const fetchBarangAktif = async (token: string, forceRefresh = false) => {
-    if (!forceRefresh) {
-      try {
-        const rawCache = sessionStorage.getItem(cacheKey);
-        if (rawCache) {
-          const parsed = JSON.parse(rawCache);
-          if (
-            Array.isArray(parsed?.items) &&
-            Date.now() - Number(parsed?.ts ?? 0) < CACHE_TTL_MS
-          ) {
-            setItems(parsed.items);
-            const cachedMap =
-              parsed?.supplierNames && typeof parsed.supplierNames === "object"
-                ? parsed.supplierNames
-                : {};
-            setSupplierNames(cachedMap);
-            setVisibleCount(BATCH_SIZE);
-            setLoading(false);
-            setSyncingMore(false);
-
-            if (Object.keys(cachedMap).length === 0) {
-              const controller = new AbortController();
-              abortRef.current = controller;
-              void fetchSupplierMap(token, controller.signal).then((map) => {
-                if (!controller.signal.aborted && Object.keys(map).length > 0) {
-                  setSupplierNames(map);
-                  saveCache(parsed.items, map);
-                }
-              });
-            }
-            return;
-          }
-        }
-      } catch {
-        // Lanjut fetch ke server jika cache rusak
-      }
-    }
-
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    setLoading(true);
-    setSyncingMore(false);
-    setErrorMsg(null);
-
-    const supplierMapPromise = fetchSupplierMap(token, controller.signal);
-
-    try {
-      const headers = {
-        Accept: "application/json",
-        Authorization: `Bearer ${token}`,
-      };
-
-      const [firstRes, initialSupMap] = await Promise.all([
-        fetch(
-          `${apiUrl}/barangs/aktif?limit=10000&per_page=10000&all=1&page=1`,
-          { method: "GET", headers, signal: controller.signal }
-        ),
-        supplierMapPromise,
-      ]);
-
-      if (!controller.signal.aborted && Object.keys(initialSupMap).length > 0) {
-        setSupplierNames(initialSupMap);
-      }
-
-      if (firstRes.status === 401) {
-        router.replace("/login");
-        return;
-      }
-      if (firstRes.status === 403) {
-        setIsAdmin(false);
-        setErrorMsg("Akses ditolak. Halaman ini khusus Admin & Pengurus.");
-        return;
-      }
-
-      const firstJson = await firstRes.json();
-      if (
-        !firstRes.ok ||
-        (firstJson.success !== undefined && !firstJson.success)
-      ) {
-        throw new Error(
-          firstJson.message || "Gagal memuat data detail barang."
-        );
-      }
-
-      const allItems = extractList(firstJson).filter(isRecordActive);
-      const seenKeys = new Set(allItems.map(getItemKey));
-
-      setItems([...allItems]);
-      setVisibleCount(BATCH_SIZE);
-      setLoading(false);
-
-      const lastPage = extractLastPage(firstJson);
-
-      if (lastPage > 1) {
-        setSyncingMore(true);
-        const batchSize = 10;
-        for (let start = 2; start <= lastPage; start += batchSize) {
-          if (controller.signal.aborted) return;
-          const end = Math.min(lastPage, start + batchSize - 1);
-          const pagePromises = [];
-          for (let p = start; p <= end; p++) {
-            pagePromises.push(
-              fetch(
-                `${apiUrl}/barangs/aktif?limit=10000&per_page=10000&page=${p}`,
-                { method: "GET", headers, signal: controller.signal }
-              ).then((r) => (r.ok ? r.json() : null))
-            );
-          }
-          const pageResults = await Promise.all(pagePromises);
-          let batchAdded = 0;
-          for (const pageJson of pageResults) {
-            if (pageJson) {
-              for (const item of extractList(pageJson)) {
-                if (!isRecordActive(item)) continue;
-                const key = getItemKey(item);
-                if (!seenKeys.has(key)) {
-                  seenKeys.add(key);
-                  allItems.push(item);
-                  batchAdded++;
-                }
-              }
-            }
-          }
-          if (batchAdded > 0) {
-            setItems([...allItems]);
-          }
-        }
-      } else if (
-        allItems.length > 0 &&
-        (extractNextUrl(firstJson) || allItems.length <= 100)
-      ) {
-        setSyncingMore(true);
-        let page = 2;
-        const maxPages = 500;
-        const parallelStep = 5;
-
-        while (page <= maxPages) {
-          if (controller.signal.aborted) return;
-          const pagePromises = [];
-          for (let i = 0; i < parallelStep && page + i <= maxPages; i++) {
-            const p = page + i;
-            pagePromises.push(
-              fetch(
-                `${apiUrl}/barangs/aktif?limit=10000&per_page=10000&page=${p}`,
-                { method: "GET", headers, signal: controller.signal }
-              ).then((r) => (r.ok ? r.json() : null))
-            );
-          }
-
-          const pageResults = await Promise.all(pagePromises);
-          let addedInBatch = 0;
-          let shouldStop = false;
-
-          for (const pageJson of pageResults) {
-            if (!pageJson) {
-              shouldStop = true;
-              break;
-            }
-            const pageItems = extractList(pageJson);
-            if (pageItems.length === 0) {
-              shouldStop = true;
-              break;
-            }
-            let addedInPage = 0;
-            for (const item of pageItems) {
-              if (!isRecordActive(item)) continue;
-              const key = getItemKey(item);
-              if (!seenKeys.has(key)) {
-                seenKeys.add(key);
-                allItems.push(item);
-                addedInPage++;
-                addedInBatch++;
-              }
-            }
-            if (addedInPage === 0) {
-              shouldStop = true;
-              break;
-            }
-            if (extractNextUrl(firstJson) && !extractNextUrl(pageJson)) {
-              shouldStop = true;
-              break;
-            }
-          }
-
-          if (addedInBatch > 0) {
-            setItems([...allItems]);
-          }
-          if (shouldStop || addedInBatch === 0) break;
-
-          page += parallelStep;
-        }
-      }
-
-      if (!controller.signal.aborted) {
-        saveCache(allItems, initialSupMap);
-      }
-    } catch (err: any) {
-      if (err?.name === "AbortError") return;
-      console.error("Error fetch barangs/aktif:", err);
-      setErrorMsg(
-        err.message || "Terjadi kesalahan saat mengambil data barang."
-      );
-    } finally {
-      if (!controller.signal.aborted) {
-        setLoading(false);
-        setSyncingMore(false);
-      }
-    }
-  };
-
   useEffect(() => {
     const token =
       localStorage.getItem("token") || localStorage.getItem("auth_token");
     if (!token) {
-      router.replace("/login");
+      routerRef.current.replace("/login");
       return;
     }
 
@@ -535,7 +164,7 @@ export default function DetailBarangPage() {
           .toLowerCase();
 
         if (roleRaw === "karyawan") {
-          router.replace("/opname");
+          routerRef.current.replace("/opname");
           return;
         }
 
@@ -555,17 +184,7 @@ export default function DetailBarangPage() {
 
     setIsAdmin(adminAllowed);
     setAuthChecked(true);
-
-    if (adminAllowed) {
-      void fetchBarangAktif(token);
-    } else {
-      setLoading(false);
-    }
-
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, [apiUrl, router]);
+  }, []);
 
   // Tutup dropdown supplier saat klik di luar
   useEffect(() => {
@@ -706,34 +325,47 @@ export default function DetailBarangPage() {
     }
   };
 
-  const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return items.filter((item) => {
-      const stok = Number(item.stok_akhir ?? 0);
-      const ket = String(item.Ket ?? item.ket ?? "").toUpperCase();
-      const sup = String(item.kd_sp ?? "").trim().toUpperCase();
+  // Teks pencarian disiapkan sekali agar mengetik tetap lancar.
+  const searchable = useMemo(
+    () =>
+      items.map((item) => {
+        const sup = String(item.kd_sp ?? "").trim().toUpperCase();
+        const ket = String(item.Ket ?? item.ket ?? "").toUpperCase();
+        return {
+          item,
+          sup,
+          ket,
+          stok: Number(item.stok_akhir ?? 0),
+          text: [
+            item.nama,
+            item.Barcode ?? item.barcode,
+            sup,
+            supplierNames[sup],
+            item.kd_br ?? item.kd,
+            ket,
+          ]
+            .map((v) => String(v ?? "").toLowerCase())
+            .join("\n"),
+        };
+      }),
+    [items, supplierNames]
+  );
+  const query = useDeferredValue(search.trim().toLowerCase());
 
-      if (selectedSupplier && sup !== selectedSupplier) return false;
-      if (filterMode === "STOK_ADA" && stok <= 0) return false;
-      if (filterMode === "STOK_MENIPIS" && stok > 5) return false;
-      if (filterMode === "STOK_HABIS" && stok > 0) return false;
-      if (filterMode === "NAIK" && !ket.includes("NAIK")) return false;
-
-      if (!q) return true;
-      const barcode = String(item.Barcode ?? item.barcode ?? "").toLowerCase();
-      const kdSp = sup.toLowerCase();
-      const supName = String(supplierNames[sup] ?? "").toLowerCase();
-      const kdBr = String(item.kd_br ?? item.kd ?? "").toLowerCase();
-      return (
-        String(item.nama || "").toLowerCase().includes(q) ||
-        barcode.includes(q) ||
-        kdSp.includes(q) ||
-        supName.includes(q) ||
-        kdBr.includes(q) ||
-        ket.toLowerCase().includes(q)
-      );
-    });
-  }, [items, search, selectedSupplier, filterMode, supplierNames]);
+  const filteredItems = useMemo(
+    () =>
+      searchable
+        .filter(({ sup, ket, stok, text }) => {
+          if (selectedSupplier && sup !== selectedSupplier) return false;
+          if (filterMode === "STOK_ADA" && stok <= 0) return false;
+          if (filterMode === "STOK_MENIPIS" && stok > 5) return false;
+          if (filterMode === "STOK_HABIS" && stok > 0) return false;
+          if (filterMode === "NAIK" && !ket.includes("NAIK")) return false;
+          return !query || text.includes(query);
+        })
+        .map(({ item }) => item),
+    [searchable, query, selectedSupplier, filterMode]
+  );
 
   const stockSummary = useMemo(() => {
     let totalQtyStok = 0;
@@ -742,11 +374,8 @@ export default function DetailBarangPage() {
 
     for (const item of filteredItems) {
       const stok = Number(item.stok_akhir ?? 0);
-      if (Number.isFinite(stok) && stok !== 0) {
-        totalQtyStok += stok;
-      } else {
-        totalStokHabis += 1;
-      }
+      if (Number.isFinite(stok)) totalQtyStok += stok;
+      if (!(stok > 0)) totalStokHabis += 1;
       totalNilaiHpp += getStockValueRp(item);
     }
 
@@ -760,7 +389,7 @@ export default function DetailBarangPage() {
 
   useEffect(() => {
     setVisibleCount(BATCH_SIZE);
-  }, [search, selectedSupplier, filterMode]);
+  }, [query, selectedSupplier, filterMode]);
 
   const visibleItems = useMemo(
     () => filteredItems.slice(0, visibleCount),
@@ -769,38 +398,31 @@ export default function DetailBarangPage() {
 
   const hasMore = visibleCount < filteredItems.length;
 
+  const total = filteredItems.length;
   useEffect(() => {
     if (!hasMore) return;
-    const el = loadMoreRef.current;
-    if (!el) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          setVisibleCount((prev) =>
-            Math.min(prev + BATCH_SIZE, filteredItems.length)
-          );
-        }
-      },
-      { rootMargin: "300px" }
-    );
-
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [hasMore, filteredItems.length]);
-
-  const handleRefresh = () => {
-    const token =
-      localStorage.getItem("token") || localStorage.getItem("auth_token");
-    if (token && isAdmin) {
-      try {
-        sessionStorage.removeItem(cacheKey);
-      } catch {
-        // ignore
+    const more = (entries: IntersectionObserverEntry[]) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        setVisibleCount((prev) => Math.min(prev + BATCH_SIZE, total));
       }
-      void fetchBarangAktif(token, true);
-    }
-  };
+    };
+    // visibleCount ikut di deps: pengamat dipasang ulang tiap penambahan, jadi
+    // tetap berlanjut walau penandanya tidak sempat keluar dari layar.
+    const page = new IntersectionObserver(more, { rootMargin: "300px" });
+    const table = new IntersectionObserver(more, {
+      root: tableBoxRef.current,
+      rootMargin: "300px",
+    });
+    if (loadMoreRef.current) page.observe(loadMoreRef.current);
+    if (tableEndRef.current) table.observe(tableEndRef.current);
+    return () => {
+      page.disconnect();
+      table.disconnect();
+    };
+  }, [hasMore, total, visibleCount]);
+
+  const summaryText = (text: string) =>
+    complete ? text : busy ? "Menghitung..." : "-";
 
   if (!authChecked) {
     return (
@@ -860,11 +482,13 @@ export default function DetailBarangPage() {
                   Detail Barang Aktif
                 </h1>
                 <p className="text-[11px] text-blue-100 truncate">
-                  {loading
-                    ? "Memuat barang pertama..."
-                    : syncingMore
-                    ? `Menampilkan ${visibleItems.length} dari ${filteredItems.length} barang (mengambil sisa data...)`
-                    : `Menampilkan ${visibleItems.length} dari ${filteredItems.length} barang aktif`}
+                  {complete
+                    ? `${items.length.toLocaleString("id-ID")} barang${busy ? " • memperbarui..." : ""}`
+                    : busy
+                    ? items.length
+                      ? `${items.length.toLocaleString("id-ID")} barang termuat, mengambil sisanya...`
+                      : "Memuat barang..."
+                    : "Data belum lengkap"}
                 </p>
               </div>
             </div>
@@ -872,20 +496,21 @@ export default function DetailBarangPage() {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={handleRefresh}
-                disabled={loading || syncingMore}
+                onClick={reload}
+                disabled={busy}
+                aria-label="Muat ulang"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white font-semibold text-[11px] transition active:scale-95 disabled:opacity-50"
               >
                 <FiRefreshCw
                   className={`w-3.5 h-3.5 ${
-                    loading || syncingMore ? "animate-spin" : ""
+                    busy ? "animate-spin" : ""
                   }`}
                 />
                 <span className="hidden sm:inline">Muat Ulang</span>
               </button>
               <button
                 type="button"
-                onClick={() => router.back()}
+                onClick={goBack}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-blue-50 hover:text-white font-semibold text-[11px] transition active:scale-95"
               >
                 <FiArrowLeft className="w-3.5 h-3.5" />
@@ -905,7 +530,7 @@ export default function DetailBarangPage() {
                   onChange={(e) => {
                     setSearch(e.target.value);
                   }}
-                  placeholder="Cari nama barang, barcode, supplier, atau keterangan..."
+                  placeholder="Cari nama barang, barcode, atau supplier"
                   className="w-full pl-9 pr-3 py-2 text-xs text-slate-800 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
               </div>
@@ -1024,14 +649,14 @@ export default function DetailBarangPage() {
             </div>
 
             {/* Filter Tab Status */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
                   { id: "ALL", label: "Semua" },
-                  { id: "STOK_ADA", label: "Stok > 0" },
-                  { id: "STOK_MENIPIS", label: "Stok ≤ 5" },
-                  { id: "STOK_HABIS", label: "Stok Habis" },
-                  { id: "NAIK", label: "Harga Naik" },
+                  { id: "STOK_ADA", label: "Stok ada" },
+                  { id: "STOK_MENIPIS", label: "Stok 5 ke bawah" },
+                  { id: "STOK_HABIS", label: "Stok habis" },
+                  { id: "NAIK", label: "Harga naik" },
                 ] as const
               ).map((tab) => (
                 <button
@@ -1040,10 +665,10 @@ export default function DetailBarangPage() {
                   onClick={() => {
                     setFilterMode(tab.id);
                   }}
-                  className={`px-3 py-1.5 rounded-lg font-bold text-[11px] whitespace-nowrap border transition ${
+                  className={`h-9 px-3 rounded-full font-bold text-[11px] whitespace-nowrap border transition ${
                     filterMode === tab.id
                       ? "bg-blue-600 text-white border-blue-600"
-                      : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"
+                      : "bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200"
                   }`}
                 >
                   {tab.label}
@@ -1057,7 +682,7 @@ export default function DetailBarangPage() {
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-bold text-[11px] whitespace-nowrap bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 max-w-[220px]"
                 >
                   <span className="truncate">
-                    Sup: {getSupplierNameOnly(selectedSupplier)}
+                    {getSupplierNameOnly(selectedSupplier)}
                   </span>
                   <FiX className="w-3 h-3 shrink-0" />
                 </button>
@@ -1071,10 +696,10 @@ export default function DetailBarangPage() {
           <div className="bg-white rounded-2xl border border-blue-100 p-3 shadow-xs flex items-center justify-between gap-2">
             <div>
               <div className="text-[11px] font-semibold text-slate-500">
-                Total Barang Aktif
+                Jumlah Barang
               </div>
               <div className="font-mono text-base sm:text-lg font-extrabold text-blue-700 mt-0.5">
-                {stockSummary.totalBarang.toLocaleString("id-ID")}
+                {summaryText(stockSummary.totalBarang.toLocaleString("id-ID"))}
               </div>
             </div>
             <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
@@ -1085,10 +710,10 @@ export default function DetailBarangPage() {
           <div className="bg-white rounded-2xl border border-indigo-100 p-3 shadow-xs flex items-center justify-between gap-2">
             <div>
               <div className="text-[11px] font-semibold text-slate-500">
-                Total Qty Stok
+                Total Stok
               </div>
               <div className="font-mono text-base sm:text-lg font-extrabold text-indigo-700 mt-0.5">
-                {stockSummary.totalQtyStok.toLocaleString("id-ID")}
+                {summaryText(stockSummary.totalQtyStok.toLocaleString("id-ID"))}
               </div>
             </div>
             <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
@@ -1099,10 +724,10 @@ export default function DetailBarangPage() {
           <div className="col-span-2 lg:col-span-1 bg-emerald-50/80 rounded-2xl border border-emerald-200 p-3 shadow-xs flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-[11px] font-bold text-emerald-700">
-                Total Nilai Stok (HPP)
+                Nilai Stok (stok × HPP)
               </div>
               <div className="font-mono text-base sm:text-lg font-extrabold text-emerald-700 mt-0.5 truncate">
-                {formatRupiah(stockSummary.totalNilaiHpp)}
+                {summaryText(formatRupiah(stockSummary.totalNilaiHpp))}
               </div>
             </div>
             <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
@@ -1113,10 +738,10 @@ export default function DetailBarangPage() {
           <div className="col-span-2 lg:col-span-1 bg-white rounded-2xl border border-rose-100 p-3 shadow-xs flex items-center justify-between gap-2">
             <div>
               <div className="text-[11px] font-semibold text-slate-500">
-                Stok Habis (0)
+                Barang Stok Habis
               </div>
               <div className="font-mono text-base sm:text-lg font-extrabold text-rose-600 mt-0.5">
-                {stockSummary.totalStokHabis.toLocaleString("id-ID")}
+                {summaryText(stockSummary.totalStokHabis.toLocaleString("id-ID"))}
               </div>
             </div>
             <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
@@ -1125,26 +750,30 @@ export default function DetailBarangPage() {
           </div>
         </div>
 
-        {errorMsg && (
-          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 flex items-center gap-2">
-            <FiAlertCircle className="w-4 h-4 shrink-0" />
-            <span>{errorMsg}</span>
-          </div>
+        {error && items.length > 0 && (
+          <Notice onRetry={reload}>{error}</Notice>
+        )}
+        {failedPages > 0 && (
+          <Notice onRetry={reload}>
+            Sebagian barang gagal dimuat, jadi daftar dan total belum lengkap.
+          </Notice>
         )}
 
-        {loading && items.length === 0 ? (
-          <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-500 shadow-xs">
-            Memuat daftar detail barang aktif...
-          </div>
+        {items.length === 0 && error ? (
+          <ErrorBox message={error} onRetry={reload} />
+        ) : items.length === 0 && busy ? (
+          <ListSkeleton />
         ) : visibleItems.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-500 shadow-xs">
-            Tidak ada barang aktif yang cocok dengan pencarian.
+            {complete || !busy
+              ? "Tidak ada barang yang cocok."
+              : "Belum ketemu, masih mengambil sisa barang..."}
           </div>
         ) : (
           <>
             {/* Tampilan Tabel untuk PC / Tablet dengan Header Sticky */}
             <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="overflow-auto max-h-[66vh]">
+              <div ref={tableBoxRef} className="overflow-auto max-h-[70vh]">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700 shadow-xs">
                     <tr className="border-b border-slate-300 font-bold">
@@ -1164,10 +793,10 @@ export default function DetailBarangPage() {
                         HPP Beli
                       </th>
                       <th className="p-2.5 text-right bg-slate-100">
-                        H. Anggota
+                        Harga Anggota
                       </th>
                       <th className="p-2.5 text-right bg-slate-100">
-                        H. Boman
+                        Harga Boman
                       </th>
                       <th className="p-2.5 text-right bg-emerald-50 text-emerald-800 whitespace-nowrap">
                         Nilai Stok
@@ -1284,6 +913,16 @@ export default function DetailBarangPage() {
                         </tr>
                       );
                     })}
+                    {hasMore && (
+                      <tr ref={tableEndRef}>
+                        <td
+                          colSpan={13}
+                          className="p-3 text-center text-slate-500"
+                        >
+                          Memuat barang berikutnya...
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -1342,9 +981,9 @@ export default function DetailBarangPage() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 font-mono">
-                        <span>Sup: {getSupplierNameOnly(item.kd_sp)}</span>
-                        <span>Sat: {item.satuan || "-"}</span>
-                        <span>BC: {barcode || "-"}</span>
+                        <span>{getSupplierNameOnly(item.kd_sp)}</span>
+                        <span>{item.satuan || "-"}</span>
+                        <span>{barcode || "-"}</span>
                       </div>
 
                       <div className="flex items-center justify-between pt-1">
@@ -1353,7 +992,7 @@ export default function DetailBarangPage() {
                           <span className="font-mono font-bold text-slate-700">
                             {formatRupiah(hppDipakai)}
                           </span>
-                          <span className="text-slate-400 mx-1">|</span>
+                          <span className="text-slate-500 ml-2">Anggota: </span>
                           <span className="font-mono font-bold text-blue-700">
                             {formatRupiah(item.h_anggota)}
                           </span>
@@ -1373,7 +1012,7 @@ export default function DetailBarangPage() {
 
                       <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px]">
                         <span className="text-slate-500 font-medium">
-                          Nilai Stok (HPP)
+                          Nilai Stok
                         </span>
                         <span className="font-mono font-extrabold text-emerald-700">
                           {formatRupiah(nilaiStok)}
@@ -1385,17 +1024,16 @@ export default function DetailBarangPage() {
               })}
             </div>
 
-            {/* Sentinel Infinite Scroll */}
             <div
               ref={loadMoreRef}
-              className="py-5 text-center text-[11px] text-slate-500"
+              className="py-4 text-center text-[11px] text-slate-500 md:hidden"
             >
-              {hasMore
-                ? `Scroll ke bawah untuk memuat 20 barang berikutnya... (${visibleItems.length}/${filteredItems.length})`
-                : syncingMore
-                ? `Mengambil sisa barang dari server... (${filteredItems.length} termuat)`
-                : `Semua ${filteredItems.length} barang aktif sudah ditampilkan`}
+              {hasMore && "Memuat barang berikutnya..."}
             </div>
+            <p className="text-center text-[11px] text-slate-500">
+              Tampil {visibleItems.length.toLocaleString("id-ID")} dari{" "}
+              {filteredItems.length.toLocaleString("id-ID")} barang
+            </p>
           </>
         )}
       </div>

@@ -1,27 +1,44 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Head from "next/head";
-import { useRouter } from "next/router";
 import Layout from "@/components/Layout";
 import {
-  FiArrowLeft,
-  FiCalendar,
+  FiAlertCircle,
   FiClipboard,
-  FiClock,
   FiEye,
-  FiFilter,
   FiPrinter,
-  FiRefreshCw,
-  FiSearch,
+  FiSave,
   FiTrash2,
-  FiTruck,
   FiUser,
   FiX,
-  FiAlertCircle,
-  FiSave,
-  FiShoppingBag,
 } from "react-icons/fi";
+import {
+  AccessCheck,
+  Chips,
+  DateRangeBar,
+  EmptyBox,
+  ErrorBox,
+  ListSkeleton,
+  Notice,
+  Pager,
+  ReportBody,
+  ReportHeader,
+  SearchBox,
+  StatCard,
+} from "@/components/ReportParts";
+import {
+  getToken,
+  pickRows,
+  REPORT_API_URL,
+  requestJson,
+  useReport,
+  useStaffAccess,
+} from "@/hooks/useReport";
+import { DateRange, presetRange, rangeLabel } from "@/utils/reportFormat";
+
+const MAX_ROWS = 500;
+const PER_PAGE = 50;
 
 interface PoNoteItem {
   no_tran: number | string;
@@ -58,12 +75,42 @@ const DEFAULT_STATUS_OPTIONS = [
   "PROSES KIRIM",
 ];
 
-const formatLocalYMD = (date: Date) => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+const STATUS_LABEL: Record<string, string> = {
+  "PROSES ORDER": "Order Baru",
+  "PROSES PENGAMBILAN": "Pengambilan",
+  "PROSES INPUT": "Input",
+  "PROSES KIRIM": "Kirim",
 };
+
+const statusOf = (status?: string | null) =>
+  String(status || "").trim().toUpperCase() || "PROSES ORDER";
+
+/** Server lama tidak punya daftar per periode; pakai 100 PO terakhir. */
+async function fetchOrdersByPeriod(range: DateRange, signal: AbortSignal) {
+  try {
+    const json = await requestJson(
+      `/po-note/periode?start_date=${range.dari}&end_date=${range.sampai}&limit=${MAX_ROWS}`,
+      { signal }
+    );
+    return { rows: pickRows(json), cut: MAX_ROWS };
+  } catch (err: any) {
+    if (err?.status !== 404) throw err;
+    const json = await requestJson("/po-note?limit=100", { signal });
+    return { rows: pickRows(json), cut: 100 };
+  }
+}
+
+async function fetchDetails(noTran: string, signal: AbortSignal) {
+  const id = encodeURIComponent(noTran);
+  try {
+    return pickRows(await requestJson(`/po-note/${id}/details`, { signal }));
+  } catch (err: any) {
+    if (err?.status !== 404) throw err;
+    return pickRows(
+      await requestJson(`/detail-po-plg?no_tran=${id}`, { signal })
+    );
+  }
+}
 
 const formatDDMMYYYY = (val?: string | null) => {
   if (!val) return "-";
@@ -127,294 +174,146 @@ const getStatusCardClass = (statusRaw?: string | null) => {
 };
 
 export default function PoPelangganPage() {
-  const router = useRouter();
-  const [authChecked, setAuthChecked] = useState<boolean>(false);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
-  const [orders, setOrders] = useState<PoNoteItem[]>([]);
-  const [customerMap, setCustomerMap] = useState<Record<string, string>>({});
+  const allowed = useStaffAccess(false);
+  const [range, setRange] = useState<DateRange>(() => presetRange("hari"));
+  const orderReport = useReport<{ rows: PoNoteItem[]; cut: number }>(
+    allowed ? `po:${range.dari}:${range.sampai}` : null,
+    { load: (signal) => fetchOrdersByPeriod(range, signal) }
+  );
+  const debts = useReport(allowed ? "/lap-piutang" : null);
+  const users = useReport(allowed ? "/users" : null);
 
-  const [startDate, setStartDate] = useState<string>(() =>
-    formatLocalYMD(new Date())
-  );
-  const [endDate, setEndDate] = useState<string>(() =>
-    formatLocalYMD(new Date())
-  );
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("SEMUA");
   const [jenisFilter, setJenisFilter] = useState<string>("SEMUA");
+  const [page, setPage] = useState(1);
 
   const [selectedOrder, setSelectedOrder] = useState<PoNoteItem | null>(null);
   const [orderDetails, setOrderDetails] = useState<DetailPoItem[]>([]);
   const [loadingDetail, setLoadingDetail] = useState<boolean>(false);
   const [detailError, setDetailError] = useState<string>("");
+  const [actionError, setActionError] = useState<string>("");
+  // PO yang sedang dibuka; jawaban server untuk PO lain diabaikan.
+  const openRef = useRef<{ id: string; abort: AbortController } | null>(null);
+  const isOpen = (order: PoNoteItem) =>
+    openRef.current?.id === String(order.no_tran);
 
   const [editStatus, setEditStatus] = useState<string>("PROSES ORDER");
   const [editKet, setEditKet] = useState<string>("");
   const [isUpdating, setIsUpdating] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [actionMsg, setActionMsg] = useState<string>("");
+  const baseUrl = REPORT_API_URL;
 
-  const baseUrl = (
-    process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api"
-  ).replace(/\/$/, "");
+  const customerMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    const add = (rawCode: unknown, rawName: unknown, overwrite: boolean) => {
+      const code = normalizeCode(rawCode);
+      const name = String(rawName || "").trim();
+      if (!code || !name) return;
+      for (const key of [code, stripLeadingZeros(code)]) {
+        if (overwrite || !map[key]) map[key] = name;
+      }
+    };
+    // Nama dari laporan piutang diutamakan, sisanya dilengkapi data user.
+    for (const row of debts.data || []) {
+      add(
+        row?.kd_cus ?? row?.KD_CUS,
+        row?.nama ?? row?.NAMA ?? row?.nama_cus ?? row?.nama_pelanggan,
+        true
+      );
+    }
+    for (const u of users.data || []) {
+      add(
+        u?.kd_cus ?? u?.KD_CUS ?? u?.kode_cus ?? u?.kd_plg ?? u?.kode,
+        u?.nama_pelanggan ||
+          u?.nama_cus ||
+          u?.nm_cus ||
+          u?.nama_plg ||
+          u?.nm_plg ||
+          u?.name ||
+          u?.nama ||
+          u?.NAMA ||
+          u?.full_name ||
+          u?.username,
+        false
+      );
+    }
+    return map;
+  }, [debts.data, users.data]);
 
-  const getToken = () =>
-    localStorage.getItem("token") || localStorage.getItem("auth_token") || "";
+  const getCustomerName = useCallback(
+    (order: PoNoteItem) => {
+      const direct = String(
+        order.nama_pelanggan || order.nama_cus || ""
+      ).trim();
+      if (direct) return direct;
+      const code = normalizeCode(order.kd_cus);
+      if (!code) return "-";
+      return (
+        customerMap[code] ||
+        customerMap[stripLeadingZeros(code)] ||
+        String(order.kd_cus)
+      );
+    },
+    [customerMap]
+  );
 
-  const getCustomerName = (order: PoNoteItem) => {
-    const direct = String(
-      order.nama_pelanggan || order.nama_cus || ""
-    ).trim();
-    if (direct) return direct;
+  const closeDetail = useCallback(() => {
+    openRef.current?.abort.abort();
+    openRef.current = null;
+    setSelectedOrder(null);
+    setOrderDetails([]);
+  }, []);
 
-    const code = normalizeCode(order.kd_cus);
-    if (!code) return "-";
-    return (
-      customerMap[code] ||
-      customerMap[stripLeadingZeros(code)] ||
-      String(order.kd_cus)
-    );
+  const loadDetails = async (order: PoNoteItem) => {
+    openRef.current?.abort.abort();
+    const current = {
+      id: String(order.no_tran),
+      abort: new AbortController(),
+    };
+    openRef.current = current;
+    setOrderDetails([]);
+    setDetailError("");
+    setLoadingDetail(true);
+    try {
+      const rows = await fetchDetails(current.id, current.abort.signal);
+      if (openRef.current === current) setOrderDetails(rows);
+    } catch (err: any) {
+      if (openRef.current === current) {
+        setDetailError(err?.message || "Daftar barang gagal dimuat.");
+      }
+    } finally {
+      if (openRef.current === current) setLoadingDetail(false);
+    }
+  };
+
+  const openOrderDetail = (order: PoNoteItem) => {
+    setSelectedOrder(order);
+    setActionMsg("");
+    setActionError("");
+    setEditStatus(statusOf(order.status));
+    setEditKet(String(order.ket || ""));
+    void loadDetails(order);
   };
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) {
-      router.replace("/login");
-      return;
-    }
-
-    try {
-      const storedUser = localStorage.getItem("user");
-      if (storedUser) {
-        const u = JSON.parse(storedUser);
-        const role = String(u.role || u.Hak || u.level_user || "")
-          .trim()
-          .toLowerCase();
-
-        if (role === "karyawan") {
-          router.replace("/opname");
-          return;
-        }
-
-        const isAllowed =
-          role === "admin" ||
-          role === "pengurus" ||
-          role === "super admin" ||
-          role === "superadmin" ||
-          Number(u.level_user) === 1 ||
-          u.is_admin === true ||
-          u.is_admin === 1;
-
-        if (!isAllowed) {
-          router.replace("/");
-          return;
-        }
-      }
-    } catch (e) {
-      console.error("Gagal membaca data user:", e);
-    }
-
-    setAuthChecked(true);
-    fetchCustomerNames();
-    fetchOrders();
-  }, [router]);
-
-  const fetchCustomerNames = async () => {
-    const token = getToken();
-    if (!token) return;
-
-    try {
-      const headers = {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/json",
-      };
-
-      const [piutangRes, usersRes] = await Promise.allSettled([
-        fetch(`${baseUrl}/lap-piutang`, { method: "GET", headers }),
-        fetch(`${baseUrl}/users`, { method: "GET", headers }),
-      ]);
-
-      const extractRows = async (
-        settled: PromiseSettledResult<Response>
-      ): Promise<any[]> => {
-        if (settled.status !== "fulfilled" || !settled.value.ok) return [];
-        const json = await settled.value.json().catch(() => null);
-        if (!json || json?.success === false) return [];
-        if (Array.isArray(json)) return json;
-        if (Array.isArray(json?.data)) return json.data;
-        if (Array.isArray(json?.data?.data)) return json.data.data;
-        return [];
-      };
-
-      const [piutangRows, userRows] = await Promise.all([
-        extractRows(piutangRes),
-        extractRows(usersRes),
-      ]);
-
-      const map: Record<string, string> = {};
-
-      const addToMap = (
-        rawCode: unknown,
-        rawName: unknown,
-        overwrite = false
-      ) => {
-        const code = normalizeCode(rawCode);
-        const name = String(rawName || "").trim();
-        if (!code || !name) return;
-        const stripped = stripLeadingZeros(code);
-        if (overwrite || !map[code]) map[code] = name;
-        if (overwrite || !map[stripped]) map[stripped] = name;
-      };
-
-      // 1. Prioritas utama dari /lap-piutang (sama seperti halaman Piutang Aktif)
-      piutangRows.forEach((row: any) => {
-        addToMap(
-          row?.kd_cus ?? row?.KD_CUS,
-          row?.nama ?? row?.NAMA ?? row?.nama_cus ?? row?.nama_pelanggan,
-          true
-        );
-      });
-
-      // 2. Lengkapi dari /users jika kode belum ada di /lap-piutang
-      userRows.forEach((u: any) => {
-        addToMap(
-          u?.kd_cus ?? u?.KD_CUS ?? u?.kode_cus ?? u?.kd_plg ?? u?.kode,
-          u?.nama_pelanggan ||
-            u?.nama_cus ||
-            u?.nm_cus ||
-            u?.nama_plg ||
-            u?.nm_plg ||
-            u?.name ||
-            u?.nama ||
-            u?.NAMA ||
-            u?.full_name ||
-            u?.username,
-          false
-        );
-      });
-
-      setCustomerMap(map);
-    } catch (err) {
-      console.warn("Gagal mengambil daftar nama pelanggan:", err);
-    }
-  };
-
-  const fetchOrders = async () => {
-    const token = getToken();
-    if (!token) {
-      router.replace("/login");
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-
-    try {
-      const params = new URLSearchParams({
-        start_date: startDate,
-        end_date: endDate,
-        limit: "500",
-      });
-
-      let res = await fetch(`${baseUrl}/po-note/periode?${params.toString()}`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/json",
-        },
-      });
-
-      if (res.status === 404) {
-        res = await fetch(`${baseUrl}/po-note?limit=100`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/json",
-          },
-        });
-      }
-
-      if (res.status === 401) {
-        router.replace("/login");
-        return;
-      }
-
-      const json = await res.json().catch(() => null);
-      if (!res.ok || json?.success === false) {
-        throw new Error(json?.message || "Gagal mengambil data PO Pelanggan");
-      }
-
-      const rows = Array.isArray(json?.data) ? json.data : [];
-      setOrders(rows);
-    } catch (err) {
-      console.error("Gagal mengambil PO Pelanggan:", err);
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Terjadi kesalahan saat mengambil data PO Pelanggan"
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const openOrderDetail = async (order: PoNoteItem) => {
-    setSelectedOrder(order);
-    setOrderDetails([]);
-    setDetailError("");
-    setActionMsg("");
-    setEditStatus(
-      String(order.status || "PROSES ORDER").trim().toUpperCase()
-    );
-    setEditKet(String(order.ket || ""));
-    setLoadingDetail(true);
-
-    const token = getToken();
-    try {
-      let res = await fetch(
-        `${baseUrl}/po-note/${encodeURIComponent(String(order.no_tran))}/details`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/json",
-          },
-        }
-      );
-
-      if (res.status === 404) {
-        res = await fetch(
-          `${baseUrl}/detail-po-plg?no_tran=${encodeURIComponent(
-            String(order.no_tran)
-          )}`,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-              Accept: "application/json",
-            },
-          }
-        );
-      }
-
-      const json = await res.json().catch(() => null);
-      if (!res.ok || json?.success === false) {
-        throw new Error(json?.message || "Gagal mengambil detail barang PO");
-      }
-
-      setOrderDetails(Array.isArray(json?.data) ? json.data : []);
-    } catch (err) {
-      console.error("Gagal mengambil detail PO:", err);
-      setDetailError(
-        err instanceof Error ? err.message : "Gagal memuat detail barang"
-      );
-    } finally {
-      setLoadingDetail(false);
-    }
-  };
+    if (!selectedOrder) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && closeDetail();
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = overflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [selectedOrder, closeDetail]);
 
   const handleUpdateOrder = async () => {
-    if (!selectedOrder) return;
+    if (!selectedOrder || isUpdating || isDeleting) return;
     const token = getToken();
     setIsUpdating(true);
-    setDetailError("");
+    setActionError("");
     setActionMsg("");
 
     try {
@@ -460,16 +359,19 @@ export default function PoPelangganPage() {
         ket: editKet.trim() || null,
       };
 
-      setSelectedOrder(updated);
-      setOrders((prev) =>
-        prev.map((item) =>
+      orderReport.mutate((prev) => ({
+        ...prev,
+        rows: prev.rows.map((item) =>
           String(item.no_tran) === String(updated.no_tran) ? updated : item
-        )
-      );
-      setActionMsg("Status PO berhasil diperbarui!");
+        ),
+      }));
+      if (isOpen(updated)) {
+        setSelectedOrder(updated);
+        setActionMsg("Tersimpan.");
+      }
     } catch (err) {
       console.error("Gagal update PO:", err);
-      setDetailError(
+      if (isOpen(selectedOrder)) setActionError(
         err instanceof Error ? err.message : "Gagal memperbarui PO"
       );
     } finally {
@@ -478,7 +380,7 @@ export default function PoPelangganPage() {
   };
 
   const handleAbortOrder = async () => {
-    if (!selectedOrder) return;
+    if (!selectedOrder || isUpdating || isDeleting) return;
     const customerName = getCustomerName(selectedOrder);
     const confirmed = window.confirm(
       `Yakin ingin menghapus / membatalkan PO #${selectedOrder.no_tran} (${customerName}) beserta semua detail barangnya?`
@@ -487,7 +389,7 @@ export default function PoPelangganPage() {
 
     const token = getToken();
     setIsDeleting(true);
-    setDetailError("");
+    setActionError("");
 
     try {
       const res = await fetch(
@@ -508,16 +410,16 @@ export default function PoPelangganPage() {
         throw new Error(json?.message || "Gagal membatalkan PO");
       }
 
-      setOrders((prev) =>
-        prev.filter(
+      orderReport.mutate((prev) => ({
+        ...prev,
+        rows: prev.rows.filter(
           (item) => String(item.no_tran) !== String(selectedOrder.no_tran)
-        )
-      );
-      setSelectedOrder(null);
-      setOrderDetails([]);
+        ),
+      }));
+      if (isOpen(selectedOrder)) closeDetail();
     } catch (err) {
       console.error("Gagal hapus PO:", err);
-      setDetailError(
+      if (isOpen(selectedOrder)) setActionError(
         err instanceof Error ? err.message : "Gagal menghapus PO"
       );
     } finally {
@@ -525,7 +427,21 @@ export default function PoPelangganPage() {
     }
   };
 
-  const statusOptions = useMemo(() => DEFAULT_STATUS_OPTIONS, []);
+  // Status lain dari server tetap ada di pilihan supaya tidak tertimpa.
+  const statusOptions = DEFAULT_STATUS_OPTIONS.includes(
+    statusOf(selectedOrder?.status)
+  )
+    ? DEFAULT_STATUS_OPTIONS
+    : [statusOf(selectedOrder?.status), ...DEFAULT_STATUS_OPTIONS];
+
+  const orders = useMemo(
+    () =>
+      (orderReport.data?.rows || []).filter((item) => {
+        const tgl = String(item.tgl || "").slice(0, 10);
+        return !tgl || (tgl >= range.dari && tgl <= range.sampai);
+      }),
+    [orderReport.data, range]
+  );
 
   const jenisOptions = useMemo(() => {
     const set = new Set<string>(["ADMIN", "MEMBER", "ANGGOTA"]);
@@ -536,68 +452,76 @@ export default function PoPelangganPage() {
     return Array.from(set);
   }, [orders]);
 
-  const filteredOrders = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return orders.filter((item) => {
-      const itemDate = String(item.tgl || "").slice(0, 10);
-      if (startDate && itemDate && itemDate < startDate) return false;
-      if (endDate && itemDate && itemDate > endDate) return false;
+  const query = useDeferredValue(searchQuery.trim().toLowerCase());
+  // Sebelum disaring status, supaya jumlah di tiap tombol status tetap benar.
+  const foundOrders = useMemo(
+    () =>
+      orders.filter((item) => {
+        if (
+          jenisFilter !== "SEMUA" &&
+          String(item.jenis || "").trim().toUpperCase() !== jenisFilter
+        ) {
+          return false;
+        }
+        return (
+          !query ||
+          [
+            item.no_tran,
+            item.kd_cus,
+            getCustomerName(item),
+            item.nama_adm,
+            item.ket,
+            item.status,
+            item.jenis,
+          ].some((v) => String(v || "").toLowerCase().includes(query))
+        );
+      }),
+    [orders, jenisFilter, query, getCustomerName]
+  );
 
-      if (statusFilter !== "SEMUA") {
-        const s = String(item.status || "").trim().toUpperCase();
-        if (s !== statusFilter) return false;
-      }
+  const statusChips = useMemo(() => {
+    const counts = new Map<string, number>(
+      DEFAULT_STATUS_OPTIONS.map((s) => [s, 0])
+    );
+    for (const o of foundOrders) {
+      const s = statusOf(o.status);
+      counts.set(s, (counts.get(s) || 0) + 1);
+    }
+    return [
+      { id: "SEMUA", label: "Semua", count: foundOrders.length },
+      ...Array.from(counts, ([id, count]) => ({
+        id,
+        label: STATUS_LABEL[id] || id,
+        count,
+      })),
+    ];
+  }, [foundOrders]);
 
-      if (jenisFilter !== "SEMUA") {
-        const j = String(item.jenis || "").trim().toUpperCase();
-        if (j !== jenisFilter) return false;
-      }
+  const filteredOrders = useMemo(
+    () =>
+      foundOrders.filter(
+        (o) => statusFilter === "SEMUA" || statusOf(o.status) === statusFilter
+      ),
+    [foundOrders, statusFilter]
+  );
 
-      if (q) {
-        const hay = [
-          item.no_tran,
-          item.kd_cus,
-          getCustomerName(item),
-          item.nama_adm,
-          item.ket,
-          item.status,
-          item.jenis,
-        ]
-          .map((x) => String(x || "").toLowerCase())
-          .join(" ");
-        if (!hay.includes(q)) return false;
-      }
+  const totalNilai = useMemo(
+    () =>
+      filteredOrders.reduce((sum, o) => {
+        const val = Number(o.total_po);
+        return sum + (Number.isFinite(val) ? val : 0);
+      }, 0),
+    [filteredOrders]
+  );
 
-      return true;
-    });
-  }, [
-    orders,
-    customerMap,
-    startDate,
-    endDate,
-    statusFilter,
-    jenisFilter,
-    searchQuery,
-  ]);
-
-  const summary = useMemo(() => {
-    let totalNilai = 0;
-    let dalamProses = 0;
-    let prosesKirim = 0;
-    filteredOrders.forEach((o) => {
-      const val = Number(o.total_po);
-      if (Number.isFinite(val)) totalNilai += val;
-      const s = String(o.status || "").trim().toUpperCase();
-      if (s === "PROSES KIRIM") prosesKirim += 1;
-      else dalamProses += 1;
-    });
-    return {
-      totalPo: filteredOrders.length,
-      totalNilai,
-      dalamProses,
-      prosesKirim,
-    };
-  }, [filteredOrders]);
+  useEffect(() => setPage(1), [query, statusFilter, jenisFilter, range]);
+  const totalPages = Math.ceil(filteredOrders.length / PER_PAGE) || 1;
+  const currentPage = Math.min(page, totalPages);
+  const shownOrders = filteredOrders.slice(
+    (currentPage - 1) * PER_PAGE,
+    currentPage * PER_PAGE
+  );
+  const ready = orderReport.data !== null;
 
   const calculatedDetailTotal = useMemo(() => {
     return orderDetails.reduce((sum, row) => {
@@ -606,12 +530,10 @@ export default function PoPelangganPage() {
     }, 0);
   }, [orderDetails]);
 
-  if (!authChecked) {
+  if (!allowed) {
     return (
       <Layout>
-        <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">
-          Memeriksa hak akses...
-        </div>
+        <AccessCheck />
       </Layout>
     );
   }
@@ -622,229 +544,105 @@ export default function PoPelangganPage() {
         <title>PO Pelanggan - Naripo</title>
       </Head>
 
-      <div className="min-h-screen bg-slate-50/70 px-2.5 pt-2.5 pb-24 sm:px-4 sm:py-6">
+      {/* Saat rincian terbuka, yang dicetak hanya PO itu */}
+      {selectedOrder && (
+        <style jsx global>{`
+          @media print {
+            body {
+              overflow: visible !important;
+              background: #fff !important;
+            }
+            header,
+            nav,
+            footer {
+              display: none !important;
+            }
+          }
+        `}</style>
+      )}
+      <div
+        className={`min-h-screen bg-slate-50/70 px-2.5 pt-2.5 pb-24 sm:px-4 sm:py-6 ${
+          selectedOrder ? "print:hidden" : ""
+        }`}
+      >
         <div className="w-full max-w-none space-y-3 sm:space-y-4">
-          {/* Header & Filter */}
           <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-md">
-            <div className="flex items-start justify-between gap-2 bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 px-3.5 py-3.5 text-white sm:items-center sm:p-5">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/15 sm:h-10 sm:w-10">
-                  <FiClipboard className="h-5 w-5 text-white" />
-                </div>
-                <div className="min-w-0">
-                  <h1 className="text-sm font-extrabold leading-tight sm:text-lg">
-                    PO Pelanggan
-                  </h1>
-                  <p className="text-[11px] text-blue-100 leading-snug">
-                    Daftar pesanan PO masuk, detail barang &amp; kelola status
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => router.back()}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/15 px-2.5 py-1.5 text-[11px] font-semibold text-blue-100 transition hover:bg-white/25 hover:text-white"
-              >
-                <FiArrowLeft className="h-3.5 w-3.5" />
-                <span>Kembali</span>
-              </button>
-            </div>
-
-            <div className="p-3 sm:p-5 space-y-3">
-              <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-                <span className="flex items-center gap-1.5">
-                  <FiFilter className="h-3.5 w-3.5 text-blue-600" />
-                  Filter PO Pelanggan
-                </span>
-                <span className="text-[11px] font-medium text-slate-400">
-                  {filteredOrders.length} PO • Klik baris untuk detail
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 items-end">
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold text-slate-700">
-                    Dari Tanggal
-                  </label>
-                  <div className="relative">
-                    <div className="flex w-full items-center justify-between rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-800">
-                      <span className="truncate">
-                        {formatDDMMYYYY(startDate)}
-                      </span>
-                      <FiCalendar className="h-3.5 w-3.5 shrink-0 text-blue-600" />
-                    </div>
-                    <input
-                      type="date"
-                      value={startDate}
-                      onChange={(e) => setStartDate(e.target.value)}
-                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold text-slate-700">
-                    Sampai Tanggal
-                  </label>
-                  <div className="relative">
-                    <div className="flex w-full items-center justify-between rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-800">
-                      <span className="truncate">{formatDDMMYYYY(endDate)}</span>
-                      <FiCalendar className="h-3.5 w-3.5 shrink-0 text-blue-600" />
-                    </div>
-                    <input
-                      type="date"
-                      value={endDate}
-                      onChange={(e) => setEndDate(e.target.value)}
-                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold text-slate-700">
-                    Status
-                  </label>
-                  <select
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
-                  >
-                    <option value="SEMUA">Semua Status</option>
-                    {statusOptions.map((st) => (
-                      <option key={st} value={st}>
-                        {st}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold text-slate-700">
-                    Jenis
-                  </label>
-                  <select
-                    value={jenisFilter}
-                    onChange={(e) => setJenisFilter(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
-                  >
-                    <option value="SEMUA">Semua Jenis</option>
-                    {jenisOptions.map((jn) => (
-                      <option key={jn} value={jn}>
-                        {jn}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="col-span-2 sm:col-span-1">
-                  <button
-                    type="button"
-                    onClick={fetchOrders}
-                    disabled={loading}
-                    className="w-full rounded-xl bg-blue-600 hover:bg-blue-700 text-white py-2 px-3 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95 disabled:opacity-60"
-                  >
-                    <FiRefreshCw
-                      className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
-                    />
-                    <span>{loading ? "Memuat..." : "Muat Data"}</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="relative">
-                <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari No. PO, nama pelanggan, admin, atau catatan..."
-                  className="w-full pl-9 pr-9 py-2 rounded-xl border border-slate-300 bg-slate-50 text-xs sm:text-sm text-slate-800 focus:bg-white focus:border-blue-500 focus:outline-none"
+            <ReportHeader
+              icon={<FiClipboard className="h-5 w-5" />}
+              title="PO Pelanggan"
+              subtitle={`Pesanan masuk ${rangeLabel(range)}`}
+              busy={orderReport.busy}
+              onReload={orderReport.reload}
+            />
+            <div className="space-y-3 p-3 sm:p-5">
+              <DateRangeBar
+                range={range}
+                onApply={setRange}
+                onReload={orderReport.reload}
+                busy={orderReport.busy}
+              />
+              <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                <StatCard
+                  label="Jumlah PO"
+                  value={ready ? filteredOrders.length : "-"}
+                  tone="blue"
                 />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                  >
-                    <FiX className="w-4 h-4" />
-                  </button>
-                )}
+                <StatCard
+                  label="Total Nilai PO"
+                  value={ready ? formatRupiah(totalNilai) : "-"}
+                />
               </div>
+              <div className="flex gap-2">
+                <SearchBox
+                  value={searchQuery}
+                  onChange={setSearchQuery}
+                  placeholder="Cari no. PO, pelanggan, atau admin"
+                />
+                <select
+                  value={jenisFilter}
+                  onChange={(e) => setJenisFilter(e.target.value)}
+                  aria-label="Jenis pelanggan"
+                  className="w-32 shrink-0 rounded-xl border border-slate-300 bg-slate-50 px-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="SEMUA">Semua jenis</option>
+                  {jenisOptions.map((jn) => (
+                    <option key={jn} value={jn}>
+                      {jn}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {ready && (
+                <Chips
+                  options={statusChips}
+                  value={statusFilter}
+                  onChange={setStatusFilter}
+                />
+              )}
             </div>
           </div>
 
-          {/* 4 Kartu KPI */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
-            <div className="rounded-xl border border-blue-100 bg-white p-3 shadow-xs">
-              <div className="flex items-center justify-between text-slate-500 text-[11px] font-semibold">
-                <span>Total PO</span>
-                <FiClipboard className="w-4 h-4 text-blue-500" />
-              </div>
-              <p className="font-mono text-lg font-extrabold text-blue-700 mt-1">
-                {summary.totalPo}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
-              <div className="flex items-center justify-between text-slate-500 text-[11px] font-semibold">
-                <span>Total Nilai</span>
-                <FiShoppingBag className="w-4 h-4 text-slate-500" />
-              </div>
-              <p className="font-mono text-sm sm:text-base font-extrabold text-slate-800 mt-1.5 truncate">
-                {formatRupiah(summary.totalNilai)}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-orange-200 bg-white p-3 shadow-xs">
-              <div className="flex items-center justify-between text-slate-500 text-[11px] font-semibold">
-                <span>Order / Ambil / Input</span>
-                <FiClock className="w-4 h-4 text-orange-500" />
-              </div>
-              <p className="font-mono text-lg font-extrabold text-orange-600 mt-1">
-                {summary.dalamProses}
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-emerald-200 bg-white p-3 shadow-xs">
-              <div className="flex items-center justify-between text-slate-500 text-[11px] font-semibold">
-                <span>Proses Kirim</span>
-                <FiTruck className="w-4 h-4 text-emerald-500" />
-              </div>
-              <p className="font-mono text-lg font-extrabold text-emerald-600 mt-1">
-                {summary.prosesKirim}
-              </p>
-            </div>
-          </div>
-
-          {/* Daftar PO */}
-          {loading ? (
-            <div className="rounded-2xl border border-slate-100 bg-white p-8 text-center shadow-sm">
-              <div className="mx-auto mb-2 h-8 w-8 animate-spin rounded-full border-b-2 border-blue-600" />
-              <p className="text-xs sm:text-sm text-slate-500">
-                Memuat daftar PO Pelanggan...
-              </p>
-            </div>
-          ) : error ? (
-            <div className="rounded-2xl border border-red-100 bg-red-50 p-6 text-center text-red-600">
-              <p className="mb-3 text-xs sm:text-sm">{error}</p>
-              <button
-                type="button"
-                onClick={fetchOrders}
-                className="rounded-lg bg-red-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
-              >
-                Coba Lagi
-              </button>
-            </div>
-          ) : filteredOrders.length === 0 ? (
-            <div className="rounded-2xl border border-slate-100 bg-white p-8 text-center shadow-sm text-slate-500 text-xs sm:text-sm">
-              Tidak ada data PO Pelanggan pada filter ini.
-            </div>
-          ) : (
+          <ReportBody report={orderReport}>
+            {() => (
             <>
+              {(orderReport.data?.rows.length || 0) >=
+                (orderReport.data?.cut || MAX_ROWS) && (
+                <Notice>
+                  Hanya {orderReport.data?.cut} PO yang bisa ditampilkan
+                  sekaligus. Persempit tanggal supaya semua PO terlihat.
+                </Notice>
+              )}
+              {filteredOrders.length === 0 ? (
+                <EmptyBox>
+                  {orders.length === 0
+                    ? `Belum ada PO pada ${rangeLabel(range)}.`
+                    : "Tidak ada PO yang cocok dengan pilihan ini."}
+                </EmptyBox>
+              ) : (
+              <>
               {/* Tampilan HP */}
               <div className="space-y-2.5 md:hidden">
-                {filteredOrders.map((order) => (
+                {shownOrders.map((order) => (
                   <div
                     key={String(order.no_tran)}
                     onClick={() => openOrderDetail(order)}
@@ -867,7 +665,7 @@ export default function PoPelangganPage() {
                           order.status
                         )}`}
                       >
-                        {order.status || "PROSES ORDER"}
+                        {STATUS_LABEL[statusOf(order.status)] || order.status}
                       </span>
                     </div>
 
@@ -931,7 +729,7 @@ export default function PoPelangganPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white">
-                      {filteredOrders.map((order) => (
+                      {shownOrders.map((order) => (
                         <tr
                           key={String(order.no_tran)}
                           onClick={() => openOrderDetail(order)}
@@ -961,7 +759,7 @@ export default function PoPelangganPage() {
                                 order.status
                               )}`}
                             >
-                              {order.status || "PROSES ORDER"}
+                              {STATUS_LABEL[statusOf(order.status)] || order.status}
                             </span>
                           </td>
                           <td className="px-3 py-2.5 whitespace-nowrap text-slate-700 font-medium">
@@ -978,19 +776,28 @@ export default function PoPelangganPage() {
                   </table>
                 </div>
               </div>
+              <Pager
+                page={currentPage}
+                totalPages={totalPages}
+                onPage={setPage}
+                info={`${filteredOrders.length} PO`}
+              />
+              </>
+              )}
             </>
-          )}
+            )}
+          </ReportBody>
         </div>
       </div>
 
       {/* Modal Detail & Kelola PO */}
       {selectedOrder && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setSelectedOrder(null)}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 print:static print:block print:bg-transparent print:p-0"
+          onClick={closeDetail}
         >
           <div
-            className="bg-white w-full sm:max-w-3xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col"
+            className="bg-white w-full sm:max-w-3xl rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col print:block print:max-h-none print:max-w-none print:overflow-visible print:shadow-none"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header Modal */}
@@ -1012,15 +819,15 @@ export default function PoPelangganPage() {
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
+                  className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
                   title="Cetak PO"
                 >
                   <FiPrinter className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedOrder(null)}
-                  className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
+                  onClick={closeDetail}
+                  className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
                   title="Tutup"
                 >
                   <FiX className="w-4 h-4" />
@@ -1029,11 +836,11 @@ export default function PoPelangganPage() {
             </div>
 
             {/* Body Modal */}
-            <div className="p-4 overflow-y-auto flex-1 space-y-4">
-              {detailError && (
+            <div className="p-4 overflow-y-auto flex-1 space-y-4 print:overflow-visible">
+              {actionError && (
                 <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-1.5">
                   <FiAlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{detailError}</span>
+                  <span>{actionError}</span>
                 </div>
               )}
 
@@ -1047,7 +854,7 @@ export default function PoPelangganPage() {
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-                    Daftar Barang ({orderDetails.length} item)
+                    Daftar Barang{loadingDetail || detailError ? "" : ` (${orderDetails.length})`}
                   </h4>
                   <span className="font-mono text-sm font-extrabold text-blue-700">
                     Total:{" "}
@@ -1060,31 +867,34 @@ export default function PoPelangganPage() {
                 </div>
 
                 {loadingDetail ? (
-                  <div className="py-8 text-center text-xs text-slate-500">
-                    Memuat detail barang...
-                  </div>
+                  <ListSkeleton rows={3} />
+                ) : detailError ? (
+                  <ErrorBox
+                    message={detailError}
+                    onRetry={() => void loadDetails(selectedOrder)}
+                  />
                 ) : orderDetails.length === 0 ? (
                   <div className="py-6 text-center rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500">
-                    Tidak ada baris detail barang untuk PO ini.
+                    PO ini tidak punya daftar barang.
                   </div>
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-slate-200">
                     <table className="w-full text-xs border-collapse">
                       <thead className="bg-slate-100 text-slate-700">
                         <tr>
-                          <th className="px-2.5 py-2 text-center font-bold">
+                          <th className="hidden sm:table-cell px-2.5 py-2 text-center font-bold">
                             #
                           </th>
                           <th className="px-2.5 py-2 text-left font-bold">
                             Barang
                           </th>
-                          <th className="px-2.5 py-2 text-left font-bold">
+                          <th className="hidden sm:table-cell px-2.5 py-2 text-left font-bold">
                             Rasa/Varian
                           </th>
                           <th className="px-2.5 py-2 text-center font-bold">
                             Qty
                           </th>
-                          <th className="px-2.5 py-2 text-right font-bold">
+                          <th className="hidden sm:table-cell px-2.5 py-2 text-right font-bold">
                             Harga
                           </th>
                           <th className="px-2.5 py-2 text-right font-bold">
@@ -1095,7 +905,7 @@ export default function PoPelangganPage() {
                       <tbody className="divide-y divide-slate-100">
                         {orderDetails.map((row) => (
                           <tr key={`${row.no_tran}-${row.NO_URUT}`}>
-                            <td className="px-2.5 py-2 text-center text-slate-500">
+                            <td className="hidden sm:table-cell px-2.5 py-2 text-center text-slate-500">
                               {row.NO_URUT}
                             </td>
                             <td className="px-2.5 py-2">
@@ -1106,14 +916,18 @@ export default function PoPelangganPage() {
                                 {row.KD_BR}
                                 {row.kd ? ` • KD: ${row.kd}` : ""}
                               </p>
+                              <p className="text-[11px] text-slate-600 sm:hidden">
+                                {row.RASA ? `${row.RASA} • ` : ""}@{" "}
+                                {formatRupiah(row.harga)}
+                              </p>
                             </td>
-                            <td className="px-2.5 py-2 text-slate-600">
+                            <td className="hidden sm:table-cell px-2.5 py-2 text-slate-600">
                               {row.RASA || "-"}
                             </td>
                             <td className="px-2.5 py-2 text-center font-mono font-bold whitespace-nowrap">
                               {row.QTY ?? 0} {row.SAT || ""}
                             </td>
-                            <td className="px-2.5 py-2 text-right font-mono whitespace-nowrap">
+                            <td className="hidden sm:table-cell px-2.5 py-2 text-right font-mono whitespace-nowrap">
                               {formatRupiah(row.harga)}
                             </td>
                             <td className="px-2.5 py-2 text-right font-mono font-bold text-blue-700 whitespace-nowrap">
@@ -1132,7 +946,7 @@ export default function PoPelangganPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Ubah Status PO
+                      Status PO
                     </label>
                     <select
                       value={editStatus}
@@ -1141,7 +955,7 @@ export default function PoPelangganPage() {
                     >
                       {statusOptions.map((st) => (
                         <option key={st} value={st}>
-                          {st}
+                          {STATUS_LABEL[st] || st}
                         </option>
                       ))}
                     </select>
@@ -1149,7 +963,7 @@ export default function PoPelangganPage() {
 
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Catatan / Keterangan
+                      Catatan
                     </label>
                     <input
                       type="text"
@@ -1180,7 +994,7 @@ export default function PoPelangganPage() {
                   >
                     <FiSave className="w-3.5 h-3.5" />
                     <span>
-                      {isUpdating ? "Menyimpan..." : "Simpan Status"}
+                      {isUpdating ? "Menyimpan..." : "Simpan"}
                     </span>
                   </button>
                 </div>
