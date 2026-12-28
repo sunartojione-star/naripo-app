@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/router";
+import { fetchRetry, loadErrorMessage } from "@/utils/fetchRetry";
 import Layout from "@/components/Layout";
 import ProductCard, { Barang } from "@/components/ProductCard";
 import ProductDetailModal from "@/components/ProductDetailModal";
@@ -253,7 +254,7 @@ export default function ProductsPage() {
       const token =
         localStorage.getItem("token") || localStorage.getItem("auth_token");
       try {
-        const res = await fetch(`${apiUrl}/jenis-produk`, {
+        const res = await fetchRetry(`${apiUrl}/jenis-produk`, {
           headers: {
             Accept: "application/json",
             Authorization: token ? `Bearer ${token}` : "",
@@ -275,7 +276,7 @@ export default function ProductsPage() {
         localStorage.getItem("token") || localStorage.getItem("auth_token");
       if (!token) return;
       try {
-        const resFav = await fetch(`${apiUrl}/favorites`, {
+        const resFav = await fetchRetry(`${apiUrl}/favorites`, {
           headers: {
             Accept: "application/json",
             Authorization: `Bearer ${token}`,
@@ -358,7 +359,7 @@ export default function ProductsPage() {
             )}&page=${page}&limit=30${searchParam}${ketParam}`;
           }
 
-          let resProducts = await fetch(endpoint, {
+          let resProducts = await fetchRetry(endpoint, {
             signal: controller.signal,
             headers: {
               Accept: "application/json",
@@ -367,7 +368,7 @@ export default function ProductsPage() {
             },
           });
 
-          if (!resProducts.ok && token) {
+          if ([401, 403].includes(resProducts.status) && token) {
             resProducts = await fetch(endpoint, {
               signal: controller.signal,
               headers: {
@@ -378,7 +379,7 @@ export default function ProductsPage() {
           }
 
           if (!resProducts.ok) {
-            throw new Error(`Server Error (${resProducts.status})`);
+            throw new Error(loadErrorMessage(resProducts.status));
           }
 
           const result = await resProducts.json();

@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
+import { fetchRetry, loadErrorMessage } from "@/utils/fetchRetry";
 import Layout from "@/components/Layout";
 import ProductCard, { Barang } from "@/components/ProductCard";
 import ProductDetailModal from "@/components/ProductDetailModal";
@@ -36,6 +37,7 @@ export default function Home() {
   const [favoriteKdBrs, setFavoriteKdBrs] = useState<Set<string>>(new Set());
   const [loadingProducts, setLoadingProducts] = useState<boolean>(true);
   const [errorProducts, setErrorProducts] = useState<string>("");
+  const [reloadKey, setReloadKey] = useState(0);
   const [needsLogin, setNeedsLogin] = useState<boolean>(false);
   const [userRole, setUserRole] = useState<string>("");
   const [isAdminFlag, setIsAdminFlag] = useState<boolean>(false);
@@ -88,7 +90,7 @@ export default function Home() {
 
     const fetchFavorites = async (token: string) => {
       try {
-        const res = await fetch(`${apiUrl}/favorites`, {
+        const res = await fetchRetry(`${apiUrl}/favorites`, {
           headers: {
             Accept: "application/json",
             Authorization: `Bearer ${token}`,
@@ -124,7 +126,7 @@ export default function Home() {
       fetchFavorites(token);
 
       try {
-        const resProducts = await fetch(
+        const resProducts = await fetchRetry(
           `${apiUrl}/barangs?status=Digunakan&ket=BARU&limit=8`,
           {
             headers: {
@@ -144,7 +146,7 @@ export default function Home() {
         }
 
         if (!resProducts.ok) {
-          throw new Error(`Server Error (${resProducts.status})`);
+          throw new Error(loadErrorMessage(resProducts.status));
         }
 
         const resultProducts = await resProducts.json();
@@ -168,7 +170,7 @@ export default function Home() {
     };
 
     fetchData();
-  }, [isMounted, isKaryawan, apiUrl]);
+  }, [isMounted, isKaryawan, apiUrl, reloadKey]);
 
   const handleToggleFavorite = async (product: Barang) => {
     const token = getToken();
@@ -533,7 +535,14 @@ export default function Home() {
               </div>
             ) : errorProducts ? (
               <div className="p-3 bg-red-50 text-red-600 rounded-lg text-center text-xs">
-                {errorProducts}
+                <p>{errorProducts}</p>
+                <button
+                  type="button"
+                  onClick={() => setReloadKey((key) => key + 1)}
+                  className="mt-2 rounded-lg bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-700"
+                >
+                  Coba Lagi
+                </button>
               </div>
             ) : newProducts.length === 0 ? (
               <div className="text-center py-8 bg-white rounded-xl border border-gray-100 shadow-xs">

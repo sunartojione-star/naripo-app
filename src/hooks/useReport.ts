@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/router";
+import { fetchRetry, loadErrorMessage } from "@/utils/fetchRetry";
 
 export const REPORT_API_URL = (
   process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api"
@@ -39,14 +40,18 @@ export async function requestJson(
 ): Promise<any> {
   let res: Response;
   try {
-    res = await fetch(`${REPORT_API_URL}${path}`, {
-      method: options.method || "GET",
+    const url = `${REPORT_API_URL}${path}`;
+    const init = {
       headers: {
         Authorization: `Bearer ${getToken()}`,
         Accept: "application/json",
       },
       signal: options.signal,
-    });
+    };
+    res =
+      options.method === "POST"
+        ? await fetch(url, { ...init, method: "POST" })
+        : await fetchRetry(url, init);
   } catch (err: any) {
     if (err?.name === "AbortError") throw err;
     throw new RequestError(
@@ -57,7 +62,7 @@ export async function requestJson(
   const json = await res.json().catch(() => undefined);
   if (!res.ok || json === undefined || json?.success === false) {
     throw new RequestError(
-      json?.message || `Data gagal dimuat dari server (${res.status}).`,
+      json?.message || loadErrorMessage(res.status),
       res.status
     );
   }
