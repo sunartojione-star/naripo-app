@@ -3,6 +3,8 @@
 
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useRouter } from "next/router";
+import { productPrice, sumLines } from "@/utils/orderTotal";
+import { syncPoTotal } from "@/utils/poTotal";
 import Head from "next/head";
 import Link from "next/link";
 import { createLineId } from "@/store/cartStore";
@@ -303,6 +305,7 @@ export default function OrderKasirPage() {
   const [successInfo, setSuccessInfo] = useState<{
     kdTran: string | number;
     total: number;
+    totalCocok: boolean;
     waUrl: string;
   } | null>(null);
 
@@ -698,14 +701,6 @@ export default function OrderKasirPage() {
     } catch {}
   };
 
-  const parsePrice = (val: any): number => {
-    if (typeof val === "number") return val;
-    if (typeof val === "string") {
-      return parseFloat(val.replace(/[^0-9.-]+/g, "")) || 0;
-    }
-    return 0;
-  };
-
   const focusSearchBox = () => {
     setTimeout(() => {
       const searchEl = searchInputRef.current;
@@ -757,9 +752,7 @@ export default function OrderKasirPage() {
     const kdBr = String(prod.kd_br || prod.kd || prod.id || "").trim();
     if (!kdBr) return;
 
-    const harga = Math.round(
-      parsePrice(prod.h_anggota || prod.price || prod.hpp)
-    );
+    const harga = productPrice(prod);
 
     // Jika barang ini punya beberapa rasa, scan menambah baris teratas
     const existing = itemsRef.current.find((i) => i.kd_br === kdBr);
@@ -1209,9 +1202,7 @@ export default function OrderKasirPage() {
 
   const totalItemCount = items.length;
   const totalQtyCount = items.reduce((acc, item) => acc + item.qty, 0);
-  const grandTotal = Math.round(
-    items.reduce((acc, item) => acc + item.harga * item.qty, 0)
-  );
+  const grandTotal = sumLines(items);
 
   // Target pelanggan yang dipakai untuk PO
   const activeCustomer =
@@ -1352,15 +1343,15 @@ export default function OrderKasirPage() {
           NO_URUT: idx + 1,
           KD_BR: item.kd_br,
           RASA: item.rasa.trim() || "-",
-          QTY: Math.round(item.qty),
+          QTY: item.qty,
           SAT: item.satuan || "DUS",
-          harga: Math.round(item.harga),
-          subtotal: Math.round(item.harga * item.qty),
+          harga: item.harga,
+          subtotal: item.harga * item.qty,
           kd: item.kd,
           nama_br: item.nama,
         }));
 
-      await savePODetails({
+      const bertahap = await savePODetails({
         apiUrl,
         token,
         rows: detailRows,
@@ -1368,6 +1359,16 @@ export default function OrderKasirPage() {
         onProgress: (saved, total) => setSaveProgress({ saved, total }),
       });
       headerTanpaRincian = null;
+
+      const totalCocok =
+        !bertahap ||
+        (await syncPoTotal({
+          apiUrl,
+          token,
+          noTran: createdKdTran,
+          kdCus: activeKdCus,
+          total: grandTotal,
+        }));
 
       const waMessage = [
         "*INFO PESANAN BARU (PO)*",
@@ -1399,6 +1400,7 @@ export default function OrderKasirPage() {
       setSuccessInfo({
         kdTran: createdKdTran,
         total: grandTotal,
+        totalCocok,
         waUrl,
       });
 
@@ -1912,9 +1914,7 @@ export default function OrderKasirPage() {
                 ) : (
                   searchResults.map((prod, idx) => {
                     const isHighlighted = idx === highlightedIndex;
-                    const harga = parsePrice(
-                      prod.h_anggota || prod.price || prod.hpp
-                    );
+                    const harga = productPrice(prod);
                     const stokAkhir = parseStock(prod);
 
                     return (
@@ -2111,6 +2111,13 @@ export default function OrderKasirPage() {
                 <p className="text-sm font-extrabold text-slate-900 font-mono">
                   Rp {successInfo.total.toLocaleString("id-ID")}
                 </p>
+                {!successInfo.totalCocok && (
+                  <p className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+                    Semua barang sudah tersimpan, tetapi total di laporan belum
+                    sama. Jangan pesan ulang; total akan dibetulkan saat admin membuka
+                    menu PO Pelanggan.
+                  </p>
+                )}
               </div>
 
               <div className="space-y-2 pt-1">

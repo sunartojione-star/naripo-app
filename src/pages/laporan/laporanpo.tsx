@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import { useRouter } from "next/router";
 import Head from "next/head";
 import Layout from "@/components/Layout";
+import { fetchRetry, loadErrorMessage } from "@/utils/fetchRetry";
+import { usePoTotals } from "@/hooks/usePoTotals";
+import { readPoLine, sumPoLines } from "@/utils/orderTotal";
 import {
   FiFileText,
   FiCalendar,
@@ -48,6 +51,51 @@ const escapeHtml = (val: unknown): string =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 
+const rupiah = (value: number) => `Rp ${value.toLocaleString("id-ID")}`;
+
+/** Ambil rincian barang satu PO; melempar Error bila gagal dimuat. */
+const fetchPoDetails = async (
+  noTran: unknown,
+  signal?: AbortSignal
+): Promise<any[]> => {
+  const token =
+    localStorage.getItem("token") || localStorage.getItem("auth_token");
+  const baseUrl = (
+    process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api"
+  ).replace(/\/$/, "");
+
+  let res: Response;
+  try {
+    res = await fetchRetry(
+      `${baseUrl}/detail-po-plg?no_tran=${encodeURIComponent(
+        String(noTran || "")
+      )}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+        signal,
+      }
+    );
+  } catch {
+    throw new Error("Koneksi ke server terputus. Coba lagi.");
+  }
+  if (res.status === 404) return [];
+  if (res.status === 401) {
+    throw new Error("Sesi login berakhir. Silakan login ulang.");
+  }
+  if (!res.ok) throw new Error(loadErrorMessage(res.status));
+
+  const json = await res.json().catch(() => null);
+  if (!json) throw new Error("Jawaban server tidak bisa dibaca. Coba lagi.");
+  const data = json.data ?? json;
+  const rows = Array.isArray(data)
+    ? data
+    : data?.items || data?.details || data?.barang || data?.list;
+  return Array.isArray(rows) ? rows : [];
+};
+
 export default function LaporanPOPage() {
   const router = useRouter();
   const [authChecked, setAuthChecked] = useState<boolean>(false);
@@ -63,6 +111,9 @@ export default function LaporanPOPage() {
   const [selectedPo, setSelectedPo] = useState<any>(null);
   const [detailItems, setDetailItems] = useState<any[]>([]);
   const [loadingDetail, setLoadingDetail] = useState<boolean>(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  // Hanya jawaban PO yang terakhir dibuka yang boleh tampil
+  const detailSeqRef = useRef(0);
 
   // --- STATE FILTER (Default tgl 1 bulan berjalan s/d hari ini) ---
   const [startDate, setStartDate] = useState<string>(() => {
@@ -209,38 +260,21 @@ export default function LaporanPOPage() {
 
   // --- FUNGSI BUKA POPUP RINCIAN BARANG ---
   const handleOpenDetailModal = async (po: any) => {
+    const seq = ++detailSeqRef.current;
     setSelectedPo(po);
     setShowDetailModal(true);
     setLoadingDetail(true);
+    setDetailError(null);
     setDetailItems([]);
 
-    const noTran = po.no_tran || po.kd_tran || po.id;
-    const token =
-      localStorage.getItem("token") || localStorage.getItem("auth_token");
-    const baseUrl = (
-      process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api"
-    ).replace(/\/$/, "");
-
     try {
-      const endpoint = `${baseUrl}/detail-po-plg?no_tran=${encodeURIComponent(
-        String(noTran || "")
-      )}`;
-      const res = await fetch(endpoint, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/json",
-        },
-      });
-
-      if (res.ok) {
-        const detailResult = await res.json();
-        const data = detailResult?.data || detailResult || [];
-        setDetailItems(Array.isArray(data) ? data : []);
-      }
-    } catch (err) {
-      console.error("Gagal mengambil detail barang:", err);
+      const rows = await fetchPoDetails(po.no_tran || po.kd_tran || po.id);
+      if (seq === detailSeqRef.current) setDetailItems(rows);
+      remember(po, rows);
+    } catch (err: any) {
+      if (seq === detailSeqRef.current) setDetailError(err.message);
     } finally {
-      setLoadingDetail(false);
+      if (seq === detailSeqRef.current) setLoadingDetail(false);
     }
   };
 
@@ -271,6 +305,12 @@ export default function LaporanPOPage() {
       return true;
     });
   }, [reports, selectedStatus, startDate, endDate]);
+
+  // Total kartu mengikuti jumlah barang, sama dengan popup dan PDF
+  const { totalOf, isChecking, remember } = usePoTotals(
+    filteredReports,
+    fetchPoDetails
+  );
 
   // --- LOGIKA PAGINATION ---
   const totalPages = Math.ceil(filteredReports.length / itemsPerPage) || 1;
@@ -311,12 +351,6 @@ export default function LaporanPOPage() {
     const noTran = item.no_tran || item.kd_tran || item.id;
     setPrintingId(noTran);
 
-    const token =
-      localStorage.getItem("token") || localStorage.getItem("auth_token");
-    const baseUrl = (
-      process.env.NEXT_PUBLIC_API_URL || "http://103.125.42.217:8081/api"
-    ).replace(/\/$/, "");
-
     let orderItems =
       item.items ||
       item.details ||
@@ -325,46 +359,18 @@ export default function LaporanPOPage() {
       item.list ||
       [];
 
-    if ((!orderItems || orderItems.length === 0) && noTran) {
+    if (!Array.isArray(orderItems) || orderItems.length === 0) {
       try {
-        const endpoint = `${baseUrl}/detail-po-plg?no_tran=${encodeURIComponent(
-          String(noTran)
-        )}`;
-        const res = await fetch(endpoint, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/json",
-          },
-        });
-
-        if (res.ok) {
-          const detailResult = await res.json();
-          const detailData = detailResult?.data || detailResult;
-
-          orderItems = Array.isArray(detailData)
-            ? detailData
-            : detailData?.items ||
-              detailData?.details ||
-              detailData?.barang ||
-              detailData?.list ||
-              [];
-        }
-      } catch (e) {
-        console.error("Gagal mengambil detail item untuk print:", e);
+        orderItems = await fetchPoDetails(noTran);
+      } catch (err: any) {
+        setPrintingId(null);
+        window.alert(`PDF belum bisa dicetak. ${err.message}`);
+        return;
       }
     }
 
-    const grandTotalCalculated =
-      Array.isArray(orderItems) && orderItems.length > 0
-        ? orderItems.reduce((acc: number, it: any) => {
-            const sub = parseFloat(
-              it.subtotal ??
-                it.total ??
-                (it.QTY || it.qty || 1) * (it.harga || 0)
-            );
-            return acc + (isNaN(sub) ? 0 : sub);
-          }, 0)
-        : parseFloat(item.total_po || item.total || item.TOTAL || 0);
+    const grandTotal =
+      orderItems.length > 0 ? sumPoLines(orderItems) : totalOf(item);
 
     const namaPelangganPrint =
       item.nama_pelanggan ||
@@ -440,22 +446,15 @@ export default function LaporanPOPage() {
                 Array.isArray(orderItems) && orderItems.length > 0
                   ? orderItems
                       .map((dt: any, i: number) => {
-                        const qty = dt.QTY || dt.qty || dt.jumlah || 1;
-                        const harga = parseFloat(dt.harga || dt.price || 0);
-                        const sub = parseFloat(
-                          dt.subtotal ??
-                            dt.total ??
-                            dt.jumlah_harga ??
-                            qty * (isNaN(harga) ? 0 : harga)
-                        );
+                        const { qty, harga, subtotal } = readPoLine(dt);
                         return `
                         <tr>
                           <td class="text-center">${i + 1}</td>
                           <td>${escapeHtml(dt.nama_br || dt.nama_brg || dt.nama || dt.product_name || "-")}</td>
                           <td class="text-right">${escapeHtml(qty)}</td>
                           <td class="text-center">${escapeHtml(dt.SAT || dt.satuan || "-")}</td>
-                          <td class="text-right">Rp ${(isNaN(harga) ? 0 : harga).toLocaleString("id-ID")}</td>
-                          <td class="text-right">Rp ${(isNaN(sub) ? 0 : sub).toLocaleString("id-ID")}</td>
+                          <td class="text-right">Rp ${harga.toLocaleString("id-ID")}</td>
+                          <td class="text-right">Rp ${subtotal.toLocaleString("id-ID")}</td>
                         </tr>
                       `;
                       })
@@ -464,7 +463,7 @@ export default function LaporanPOPage() {
               }
               <tr class="total-row">
                 <td colspan="5" class="text-right">GRAND TOTAL:</td>
-                <td class="text-right">Rp ${(isNaN(grandTotalCalculated) ? 0 : grandTotalCalculated).toLocaleString("id-ID")}</td>
+                <td class="text-right">${rupiah(grandTotal)}</td>
               </tr>
             </tbody>
           </table>
@@ -673,15 +672,7 @@ export default function LaporanPOPage() {
             <>
               <div className="space-y-2.5 sm:space-y-3">
                 {paginatedReports.map((item: any, idx: number) => {
-                  const totalPo = parseFloat(
-                    item.total_po ||
-                      item.total ||
-                      item.TOTAL ||
-                      item.grand_total ||
-                      item.jumlah ||
-                      item.nilai ||
-                      0
-                  );
+                  const totalPo = totalOf(item);
                   const noTran = item.no_tran || item.kd_tran || item.id;
                   const isPrinting = printingId === noTran;
                   const tglStr = extractYmd(item.tgl);
@@ -798,7 +789,11 @@ export default function LaporanPOPage() {
                           <p className="text-slate-400 text-[10px] sm:text-xs">
                             Total PO
                           </p>
-                          <p className="font-extrabold text-blue-700 font-mono text-xs sm:text-sm mt-0.5">
+                          <p
+                            className={`font-extrabold text-blue-700 font-mono text-xs sm:text-sm mt-0.5 ${
+                              isChecking(item) ? "animate-pulse opacity-50" : ""
+                            }`}
+                          >
                             Rp {totalPo.toLocaleString("id-ID")}
                           </p>
                         </div>
@@ -933,6 +928,17 @@ export default function LaporanPOPage() {
                   <div className="animate-spin w-7 h-7 border-2 border-blue-600 border-t-transparent rounded-full mx-auto mb-2"></div>
                   Memuat rincian barang...
                 </div>
+              ) : detailError ? (
+                <div className="py-16 text-center text-xs sm:text-sm">
+                  <p className="text-red-600 mb-3">{detailError}</p>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenDetailModal(selectedPo)}
+                    className="px-4 py-2 bg-red-600 text-white rounded-lg font-bold hover:bg-red-700 transition"
+                  >
+                    Coba Lagi
+                  </button>
+                </div>
               ) : detailItems.length === 0 ? (
                 <div className="py-16 text-center text-slate-400 text-xs sm:text-sm">
                   Tidak ada rincian item barang pada pesanan ini.
@@ -962,12 +968,8 @@ export default function LaporanPOPage() {
                           det.nama ||
                           det.KD_BR ||
                           "-";
-                        const qty = det.QTY || det.qty || det.jumlah || 1;
                         const sat = det.SAT || det.satuan || "-";
-                        const hrg = parseFloat(det.harga || det.price || 0);
-                        const sub = parseFloat(
-                          det.subtotal ?? det.total ?? qty * hrg
-                        );
+                        const { qty, harga, subtotal } = readPoLine(det);
 
                         return (
                           <tr key={i} className="hover:bg-blue-50/40">
@@ -984,10 +986,10 @@ export default function LaporanPOPage() {
                               {sat}
                             </td>
                             <td className="px-3 py-2.5 text-right font-mono text-slate-600 whitespace-nowrap">
-                              Rp {(isNaN(hrg) ? 0 : hrg).toLocaleString("id-ID")}
+                              Rp {harga.toLocaleString("id-ID")}
                             </td>
                             <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
-                              Rp {(isNaN(sub) ? 0 : sub).toLocaleString("id-ID")}
+                              Rp {subtotal.toLocaleString("id-ID")}
                             </td>
                           </tr>
                         );
@@ -1006,18 +1008,11 @@ export default function LaporanPOPage() {
               </span>
               <div className="flex items-center gap-3">
                 <span className="font-extrabold text-blue-700 font-mono text-sm sm:text-base whitespace-nowrap">
-                  Rp{" "}
-                  {detailItems
-                    .reduce(
-                      (acc, it) =>
-                        acc +
-                        parseFloat(
-                          (it.subtotal ??
-                            (it.QTY || it.qty || 1) * (it.harga || 0)) || 0
-                        ),
-                      0
-                    )
-                    .toLocaleString("id-ID")}
+                  {rupiah(
+                    detailItems.length > 0
+                      ? sumPoLines(detailItems)
+                      : totalOf(selectedPo)
+                  )}
                 </span>
                 <button
                   type="button"

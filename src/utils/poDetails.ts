@@ -88,13 +88,14 @@ interface SaveDetailsParams {
  * - Sebelum mengirim ulang, isi server dicek dulu agar baris tidak dobel.
  * - Bila ada barang yang ditolak, kiriman dipecah sampai barangnya ketemu.
  *
+ * Mengembalikan true bila rincian tersimpan lewat lebih dari satu kiriman.
  * Melempar Error bila rincian tidak bisa dipastikan lengkap; pemanggil harus
  * membatalkan atau melaporkan header-nya.
  */
 async function saveDetails(
   source: DetailSource,
   { apiUrl, token, rows, names, onProgress }: SaveDetailsParams
-): Promise<void> {
+): Promise<boolean> {
   const tran = text(rows[0][source.tranKey]);
   const numberOf = (row: DetailRow) => Number(row[source.numberKey]);
   const codeOf = (row: DetailRow) => text(row[source.codeKey]);
@@ -257,7 +258,8 @@ async function saveDetails(
 
   // Bertahap hanya aman bila isi server bisa dicek
   if (rows.length > BATCH_SIZE && !(await readSaved())) {
-    return sendAllAtOnce();
+    await sendAllAtOnce();
+    return false;
   }
 
   for (let start = 0; start < rows.length; start += BATCH_SIZE) {
@@ -289,7 +291,7 @@ async function saveDetails(
   }
 
   // Satu kiriman yang langsung berhasil sudah pasti lengkap
-  if (successfulPosts <= 1 && rows.length <= BATCH_SIZE) return;
+  if (successfulPosts <= 1 && rows.length <= BATCH_SIZE) return false;
 
   const saved = await readSaved();
   // Nomor urut boleh diatur ulang server, asalkan kode barangnya cocok semua
@@ -309,6 +311,7 @@ async function saveDetails(
       `Rincian pesanan tidak lengkap (${saved?.count ?? "?"} dari ${rows.length} barang).`
     );
   }
+  return true;
 }
 
 export const savePODetails = (params: SaveDetailsParams) =>

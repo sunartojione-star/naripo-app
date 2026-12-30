@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/router";
+import { productPrice, sumLines } from "@/utils/orderTotal";
+import { syncPoTotal } from "@/utils/poTotal";
 import Head from "next/head";
 import Link from "next/link";
 import Layout from "@/components/Layout";
@@ -98,6 +100,7 @@ export default function CartPage() {
   const [successInfo, setSuccessInfo] = useState<{
     kdTran: string | number;
     total: number;
+    totalCocok: boolean;
     waUrl: string;
   } | null>(null);
 
@@ -191,30 +194,14 @@ export default function CartPage() {
     fetchAdminWA(apiUrl, token).then(setAdminWA);
   }, [apiUrl, router]);
 
-  const parsePrice = (price: any): number => {
-    if (typeof price === "number") return price;
-    if (typeof price === "string") {
-      const clean = price.replace(/[^0-9.-]+/g, "");
-      return parseFloat(clean) || 0;
-    }
-    return 0;
-  };
-
   const totalItemCount = items.reduce((acc: number, item: any) => {
     const qty = item.quantity || item.qty || 1;
     return acc + qty;
   }, 0);
 
-  const subtotal = Math.round(
-    items.reduce((acc: number, item: any) => {
-      const product = item.product || item;
-      const price = parsePrice(product.h_anggota || product.price || product.hpp);
-      const qty = item.quantity || item.qty || 1;
-      return acc + price * qty;
-    }, 0)
-  );
-
   const getItemRasa = (item: any): string => String(item.rasa ?? "");
+  const getItemQty = (item: any): number =>
+    Math.round(item.quantity || item.qty || 1);
 
   const rows: CartRow[] = items.map((item: any) => {
     const product = item.product || item;
@@ -223,11 +210,24 @@ export default function CartPage() {
       kd_br: String(product.kd_br || "-").trim(),
       nama: String(product.nama || product.name || product.nama_br || "").trim(),
       satuan: String(product.satuan || "DUS").trim(),
-      harga: parsePrice(product.h_anggota || product.price || product.hpp),
+      harga: productPrice(product),
       qty: item.quantity || item.qty || 1,
       rasa: getItemRasa(item),
     };
   });
+
+  // Hanya barang yang ikut dikirim; total layar, WA, dan laporan dari sini
+  const validItems = items.filter((item: any) => {
+    const product = item.product || item;
+    const kdBr = String(product.kd_br || product.kd || product.id || "").trim();
+    return kdBr !== "" && getItemQty(item) > 0;
+  });
+  const subtotal = sumLines(
+    validItems.map((item: any) => ({
+      harga: productPrice(item.product || item),
+      qty: getItemQty(item),
+    }))
+  );
 
   const handleRemove = (lineId: string) => {
     const index = items.findIndex((item: any) => item.lineId === lineId);
@@ -279,13 +279,6 @@ export default function CartPage() {
     let headerTanpaRincian: string | number | null = null;
 
     try {
-      const validItems = items.filter((item: any) => {
-        const product = item.product || item;
-        const kdBr = String(product.kd_br || product.kd || product.id || "").trim();
-        const qty = item.quantity || item.qty || 1;
-        return kdBr !== "" && qty > 0;
-      });
-
       if (validItems.length === 0) {
         throw new Error("Tidak ada barang valid di keranjang");
       }
@@ -295,7 +288,6 @@ export default function CartPage() {
       const jamSekarang = now.toLocaleTimeString("id-ID", { hour12: false });
       const namaUserLogin = customerInfo.nama || customerInfo.user || "MEMBER";
       const jenisOrder = customerInfo.jenis || "MEMBER";
-      const roundedTotal = Math.round(subtotal);
       const ketFinal = catatan.trim()
         ? `Kirim: ${deliveryDate} | ${catatan.trim()}`
         : `Kirim: ${deliveryDate}`;
@@ -315,16 +307,16 @@ export default function CartPage() {
         NAMA_PELANGGAN: customerInfo.nama,
         status: "PROSES ORDER",
         STATUS: "PROSES ORDER",
-        total: roundedTotal,
-        TOTAL: roundedTotal,
-        jumlah: roundedTotal,
-        JUMLAH: roundedTotal,
-        nilai: roundedTotal,
-        NILAI: roundedTotal,
-        rp_total: roundedTotal,
-        RP_TOTAL: roundedTotal,
-        nilai_po: roundedTotal,
-        NILAI_PO: roundedTotal,
+        total: subtotal,
+        TOTAL: subtotal,
+        jumlah: subtotal,
+        JUMLAH: subtotal,
+        nilai: subtotal,
+        NILAI: subtotal,
+        rp_total: subtotal,
+        RP_TOTAL: subtotal,
+        nilai_po: subtotal,
+        NILAI_PO: subtotal,
         nama_admin: namaUserLogin,
         NAMA_ADMIN: namaUserLogin,
         nama_adm: namaUserLogin,
@@ -368,13 +360,12 @@ export default function CartPage() {
 
       const detailRows = validItems.map((item: any, idx: number) => {
           const product = item.product || item;
-          const price = parsePrice(product.h_anggota || product.price || product.hpp);
-          const qty = item.quantity || item.qty || 1;
+          const harga = productPrice(product);
+          const qty = getItemQty(item);
           const kdBr = String(product.kd_br || product.kd || product.id || "").trim();
           const satuan = String(product.satuan || product.SAT || "DUS").trim();
           const namaBr = String(product.nama || product.name || product.nama_br || "").trim();
           const kd = String(product.kd || "").trim();
-          const lineSubtotal = Math.round(price * qty);
           const rasaVal = getItemRasa(item).trim();
 
           return {
@@ -382,16 +373,16 @@ export default function CartPage() {
             NO_URUT: idx + 1,
             KD_BR: kdBr,
             RASA: rasaVal || "-",
-            QTY: Math.round(qty),
+            QTY: qty,
             SAT: satuan,
-            harga: Math.round(price),
-            subtotal: lineSubtotal,
+            harga,
+            subtotal: harga * qty,
             kd: kd,
             nama_br: namaBr,
           };
         });
 
-      await savePODetails({
+      const bertahap = await savePODetails({
         apiUrl,
         token,
         rows: detailRows,
@@ -399,6 +390,16 @@ export default function CartPage() {
         onProgress: (saved, total) => setSaveProgress({ saved, total }),
       });
       headerTanpaRincian = null;
+
+      const totalCocok =
+        !bertahap ||
+        (await syncPoTotal({
+          apiUrl,
+          token,
+          noTran: createdKdTran,
+          kdCus: activeKdCus,
+          total: subtotal,
+        }));
 
       const waMessage = [
         "*INFO PESANAN BARU (PO)*",
@@ -408,7 +409,7 @@ export default function CartPage() {
         "",
         `Total Item: ${totalItemCount} item`,
         ...(catatan.trim() ? [`Catatan: ${catatan.trim()}`] : []),
-        `*Total Akhir: Rp ${roundedTotal.toLocaleString("id-ID")}*`,
+        `*Total Akhir: Rp ${subtotal.toLocaleString("id-ID")}*`,
         "",
         "*Segera Proses*",
       ].join("\n");
@@ -420,7 +421,8 @@ export default function CartPage() {
       if (clearCart) clearCart();
       setSuccessInfo({
         kdTran: createdKdTran,
-        total: roundedTotal,
+        total: subtotal,
+        totalCocok,
         waUrl,
       });
 
@@ -610,6 +612,13 @@ export default function CartPage() {
                 <p className="text-sm font-extrabold text-slate-900 font-mono">
                   Rp {successInfo.total.toLocaleString("id-ID")}
                 </p>
+                {!successInfo.totalCocok && (
+                  <p className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900">
+                    Semua barang sudah tersimpan, tetapi total di laporan belum
+                    sama. Jangan pesan ulang; total akan dibetulkan saat admin membuka
+                    menu PO Pelanggan.
+                  </p>
+                )}
               </div>
 
               <div className="space-y-2 pt-1">

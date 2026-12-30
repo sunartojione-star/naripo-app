@@ -36,6 +36,9 @@ import {
   useStaffAccess,
 } from "@/hooks/useReport";
 import { DateRange, presetRange, rangeLabel } from "@/utils/reportFormat";
+import { poUpdatePayload } from "@/utils/poTotal";
+import { usePoTotals } from "@/hooks/usePoTotals";
+import { readPoLine, sumPoLines } from "@/utils/orderTotal";
 
 const MAX_ROWS = 500;
 const PER_PAGE = 50;
@@ -110,6 +113,25 @@ async function fetchDetails(noTran: string, signal: AbortSignal) {
       await requestJson(`/detail-po-plg?no_tran=${id}`, { signal })
     );
   }
+}
+
+/**
+ * Data PO terbaru sebelum disimpan. Tanpa ini, total yang sudah diubah dari
+ * program lain akan tertimpa angka lama yang masih tampil di layar.
+ */
+async function fetchLatestOrder(order: PoNoteItem, range: DateRange) {
+  const { rows, cut } = await fetchOrdersByPeriod(
+    range,
+    new AbortController().signal
+  );
+  const latest = rows.find(
+    (row: PoNoteItem) => String(row.no_tran) === String(order.no_tran)
+  );
+  if (latest) return latest as PoNoteItem;
+  if (rows.length < cut) {
+    throw new Error("PO ini sudah tidak ada di server. Muat ulang daftarnya.");
+  }
+  return order; // daftar server terpotong, PO ini tidak ikut terkirim
 }
 
 const formatDDMMYYYY = (val?: string | null) => {
@@ -198,6 +220,15 @@ export default function PoPelangganPage() {
   const isOpen = (order: PoNoteItem) =>
     openRef.current?.id === String(order.no_tran);
 
+  // Penyimpanan dijalankan bergiliran supaya status tidak saling menimpa
+  const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const inTurn = <T,>(job: () => Promise<T>): Promise<T> => {
+    const run = saveQueueRef.current.then(job, job);
+    saveQueueRef.current = run.catch(() => undefined);
+    return run;
+  };
+  const triedRef = useRef(new Set<string>());
+
   const [editStatus, setEditStatus] = useState<string>("PROSES ORDER");
   const [editKet, setEditKet] = useState<string>("");
   const [isUpdating, setIsUpdating] = useState<boolean>(false);
@@ -278,7 +309,10 @@ export default function PoPelangganPage() {
     setLoadingDetail(true);
     try {
       const rows = await fetchDetails(current.id, current.abort.signal);
-      if (openRef.current === current) setOrderDetails(rows);
+      if (openRef.current === current) {
+        setOrderDetails(rows);
+        remember(order, rows);
+      }
     } catch (err: any) {
       if (openRef.current === current) {
         setDetailError(err?.message || "Daftar barang gagal dimuat.");
@@ -309,64 +343,91 @@ export default function PoPelangganPage() {
     };
   }, [selectedOrder, closeDetail]);
 
+  /** Simpan satu PO; totalnya selalu mengikuti jumlah barang terbaru. */
+  const putOrder = async (
+    order: PoNoteItem,
+    change: (latest: PoNoteItem) => Partial<PoNoteItem>
+  ): Promise<PoNoteItem> => {
+    const signal = new AbortController().signal;
+    const latest = await fetchLatestOrder(order, range);
+    const rows = await fetchDetails(String(order.no_tran), signal);
+    const updated: PoNoteItem = {
+      ...latest,
+      ...change(latest),
+      total_po: rows.length > 0 ? sumPoLines(rows) : latest.total_po,
+    };
+
+    const res = await fetch(
+      `${baseUrl}/po-note/${encodeURIComponent(String(order.no_tran))}`,
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${getToken()}`,
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(poUpdatePayload(updated)),
+      }
+    );
+    const json = await res.json().catch(() => null);
+    if (!res.ok || json?.success === false) {
+      throw new Error(json?.message || "Gagal memperbarui PO");
+    }
+    return updated;
+  };
+
+  const showUpdated = (list: PoNoteItem[]) => {
+    const byNumber = new Map(list.map((po) => [String(po.no_tran), po]));
+    orderReport.mutate((prev) => ({
+      ...prev,
+      rows: prev.rows.map((po) => byNumber.get(String(po.no_tran)) || po),
+    }));
+  };
+
+  /** Betulkan total di server untuk PO yang tidak sama dengan barangnya. */
+  const fixTotals = async (wrong: PoNoteItem[]) => {
+    for (const po of wrong) {
+      const id = String(po.no_tran);
+      if (triedRef.current.has(id)) continue; // sekali saja per kunjungan
+      triedRef.current.add(id);
+      try {
+        await inTurn(async () => {
+          const fixed = await putOrder(po, (latest) => ({
+            status: statusOf(latest.status),
+          }));
+          showUpdated([fixed]);
+        });
+      } catch (err) {
+        console.error(`Total PO ${id} belum bisa dibetulkan:`, err);
+      }
+    }
+  };
+
   const handleUpdateOrder = async () => {
     if (!selectedOrder || isUpdating || isDeleting) return;
-    const token = getToken();
     setIsUpdating(true);
     setActionError("");
     setActionMsg("");
 
     try {
-      const payload = {
-        tgl: String(selectedOrder.tgl || "").slice(0, 10),
-        kd_cus: String(selectedOrder.kd_cus || ""),
-        jam: selectedOrder.jam ?? null,
-        nama_adm: selectedOrder.nama_adm ?? null,
-        kpb: selectedOrder.kpb ?? null,
-        ket: editKet.trim() || null,
-        status: editStatus,
-        total_po:
-          selectedOrder.total_po !== null &&
-          selectedOrder.total_po !== undefined
-            ? Number(selectedOrder.total_po)
-            : null,
-        jenis: selectedOrder.jenis ?? null,
-      };
-
-      const res = await fetch(
-        `${baseUrl}/po-note/${encodeURIComponent(
-          String(selectedOrder.no_tran)
-        )}`,
-        {
-          method: "PUT",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: "application/json",
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(payload),
-        }
+      const updated = await inTurn(() =>
+        putOrder(selectedOrder, (latest) => ({
+          // Yang tidak diubah di layar mengikuti data terbaru
+          status:
+            editStatus === statusOf(selectedOrder.status)
+              ? statusOf(latest.status)
+              : editStatus,
+          ket:
+            editKet === String(selectedOrder.ket || "")
+              ? latest.ket ?? null
+              : editKet.trim() || null,
+        }))
       );
-
-      const json = await res.json().catch(() => null);
-      if (!res.ok || json?.success === false) {
-        throw new Error(json?.message || "Gagal memperbarui status PO");
-      }
-
-      const updated: PoNoteItem = {
-        ...selectedOrder,
-        status: editStatus,
-        ket: editKet.trim() || null,
-      };
-
-      orderReport.mutate((prev) => ({
-        ...prev,
-        rows: prev.rows.map((item) =>
-          String(item.no_tran) === String(updated.no_tran) ? updated : item
-        ),
-      }));
+      showUpdated([updated]);
       if (isOpen(updated)) {
         setSelectedOrder(updated);
+        setEditStatus(statusOf(updated.status));
+        setEditKet(String(updated.ket || ""));
         setActionMsg("Tersimpan.");
       }
     } catch (err) {
@@ -443,6 +504,12 @@ export default function PoPelangganPage() {
     [orderReport.data, range]
   );
 
+  const { totalOf, isChecking, remember } = usePoTotals(
+    orders,
+    fetchDetails,
+    fixTotals
+  );
+
   const jenisOptions = useMemo(() => {
     const set = new Set<string>(["ADMIN", "MEMBER", "ANGGOTA"]);
     orders.forEach((o) => {
@@ -505,14 +572,7 @@ export default function PoPelangganPage() {
     [foundOrders, statusFilter]
   );
 
-  const totalNilai = useMemo(
-    () =>
-      filteredOrders.reduce((sum, o) => {
-        const val = Number(o.total_po);
-        return sum + (Number.isFinite(val) ? val : 0);
-      }, 0),
-    [filteredOrders]
-  );
+  const totalNilai = filteredOrders.reduce((sum, o) => sum + totalOf(o), 0);
 
   useEffect(() => setPage(1), [query, statusFilter, jenisFilter, range]);
   const totalPages = Math.ceil(filteredOrders.length / PER_PAGE) || 1;
@@ -523,12 +583,7 @@ export default function PoPelangganPage() {
   );
   const ready = orderReport.data !== null;
 
-  const calculatedDetailTotal = useMemo(() => {
-    return orderDetails.reduce((sum, row) => {
-      const sub = Number(row.subtotal);
-      return sum + (Number.isFinite(sub) ? sub : 0);
-    }, 0);
-  }, [orderDetails]);
+  const detailTotal = useMemo(() => sumPoLines(orderDetails), [orderDetails]);
 
   if (!allowed) {
     return (
@@ -581,7 +636,7 @@ export default function PoPelangganPage() {
                 onReload={orderReport.reload}
                 busy={orderReport.busy}
               />
-              <div className="grid grid-cols-2 gap-2 sm:gap-3">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 sm:gap-3">
                 <StatCard
                   label="Jumlah PO"
                   value={ready ? filteredOrders.length : "-"}
@@ -592,17 +647,19 @@ export default function PoPelangganPage() {
                   value={ready ? formatRupiah(totalNilai) : "-"}
                 />
               </div>
-              <div className="flex gap-2">
-                <SearchBox
-                  value={searchQuery}
-                  onChange={setSearchQuery}
-                  placeholder="Cari no. PO, pelanggan, atau admin"
-                />
+              <div className="flex flex-wrap gap-2">
+                <div className="min-w-[180px] flex-1">
+                  <SearchBox
+                    value={searchQuery}
+                    onChange={setSearchQuery}
+                    placeholder="Cari no. PO, pelanggan, atau admin"
+                  />
+                </div>
                 <select
                   value={jenisFilter}
                   onChange={(e) => setJenisFilter(e.target.value)}
                   aria-label="Jenis pelanggan"
-                  className="w-32 shrink-0 rounded-xl border border-slate-300 bg-slate-50 px-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="min-h-[42px] min-w-[8rem] flex-1 rounded-xl sm:flex-none border border-slate-300 bg-slate-50 px-2 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
                   <option value="SEMUA">Semua jenis</option>
                   {jenisOptions.map((jn) => (
@@ -669,8 +726,8 @@ export default function PoPelangganPage() {
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 text-xs pt-1 border-t border-black/5">
-                      <div className="flex items-center gap-1.5 text-slate-800 font-semibold min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs pt-1 border-t border-black/5">
+                      <div className="flex min-w-0 flex-1 basis-36 items-center gap-1.5 font-semibold text-slate-800">
                         <FiUser className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                         <span className="truncate">{getCustomerName(order)}</span>
                         {order.jenis && (
@@ -679,8 +736,12 @@ export default function PoPelangganPage() {
                           </span>
                         )}
                       </div>
-                      <span className="font-mono font-extrabold text-blue-700 shrink-0">
-                        {formatRupiah(order.total_po)}
+                      <span
+                        className={`font-mono font-extrabold text-blue-700 shrink-0 ${
+                          isChecking(order) ? "animate-pulse opacity-50" : ""
+                        }`}
+                      >
+                        {formatRupiah(totalOf(order))}
                       </span>
                     </div>
 
@@ -750,8 +811,12 @@ export default function PoPelangganPage() {
                           <td className="px-3 py-2.5 text-slate-600 max-w-[280px] truncate">
                             {order.ket || "-"}
                           </td>
-                          <td className="px-3 py-2.5 text-right font-mono font-bold text-blue-700 whitespace-nowrap">
-                            {formatRupiah(order.total_po)}
+                          <td
+                            className={`px-3 py-2.5 text-right font-mono font-bold text-blue-700 whitespace-nowrap ${
+                              isChecking(order) ? "animate-pulse opacity-50" : ""
+                            }`}
+                          >
+                            {formatRupiah(totalOf(order))}
                           </td>
                           <td className="px-3 py-2.5 text-left whitespace-nowrap">
                             <span
@@ -860,8 +925,8 @@ export default function PoPelangganPage() {
                     Total:{" "}
                     {formatRupiah(
                       orderDetails.length > 0
-                        ? calculatedDetailTotal
-                        : selectedOrder.total_po
+                        ? detailTotal
+                        : totalOf(selectedOrder)
                     )}
                   </span>
                 </div>
@@ -891,13 +956,13 @@ export default function PoPelangganPage() {
                           <th className="hidden sm:table-cell px-2.5 py-2 text-left font-bold">
                             Rasa/Varian
                           </th>
-                          <th className="px-2.5 py-2 text-center font-bold">
+                          <th className="px-2.5 py-2 text-right font-bold sm:text-center">
                             Qty
                           </th>
                           <th className="hidden sm:table-cell px-2.5 py-2 text-right font-bold">
                             Harga
                           </th>
-                          <th className="px-2.5 py-2 text-right font-bold">
+                          <th className="hidden px-2.5 py-2 text-right font-bold sm:table-cell">
                             Subtotal
                           </th>
                         </tr>
@@ -924,14 +989,17 @@ export default function PoPelangganPage() {
                             <td className="hidden sm:table-cell px-2.5 py-2 text-slate-600">
                               {row.RASA || "-"}
                             </td>
-                            <td className="px-2.5 py-2 text-center font-mono font-bold whitespace-nowrap">
+                            <td className="px-2.5 py-2 text-right font-mono font-bold whitespace-nowrap sm:text-center">
                               {row.QTY ?? 0} {row.SAT || ""}
+                              <span className="block text-blue-700 sm:hidden">
+                                {formatRupiah(readPoLine(row).subtotal)}
+                              </span>
                             </td>
                             <td className="hidden sm:table-cell px-2.5 py-2 text-right font-mono whitespace-nowrap">
                               {formatRupiah(row.harga)}
                             </td>
-                            <td className="px-2.5 py-2 text-right font-mono font-bold text-blue-700 whitespace-nowrap">
-                              {formatRupiah(row.subtotal)}
+                            <td className="hidden px-2.5 py-2 text-right font-mono font-bold text-blue-700 whitespace-nowrap sm:table-cell">
+                              {formatRupiah(readPoLine(row).subtotal)}
                             </td>
                           </tr>
                         ))}
