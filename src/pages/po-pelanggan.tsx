@@ -21,11 +21,11 @@ import {
   ErrorBox,
   ListSkeleton,
   Notice,
-  Pager,
   ReportBody,
   ReportHeader,
   SearchBox,
   StatCard,
+  StickyPanel,
 } from "@/components/ReportParts";
 import {
   getToken,
@@ -37,11 +37,13 @@ import {
 } from "@/hooks/useReport";
 import { DateRange, presetRange, rangeLabel } from "@/utils/reportFormat";
 import { poUpdatePayload } from "@/utils/poTotal";
+import { CustomerName, useCustomerNames } from "@/hooks/useCustomerNames";
 import { usePoTotals } from "@/hooks/usePoTotals";
 import { readPoLine, sumPoLines } from "@/utils/orderTotal";
 
 const MAX_ROWS = 500;
-const PER_PAGE = 50;
+const REFRESH_MS = 10_000;
+const NO_ORDERS: PoNoteItem[] = [];
 
 interface PoNoteItem {
   no_tran: number | string;
@@ -147,11 +149,25 @@ const formatRupiah = (val: unknown) => {
   return Number.isFinite(num) ? `Rp ${num.toLocaleString("id-ID")}` : "Rp 0";
 };
 
-const normalizeCode = (val: unknown) =>
-  String(val || "").trim().toUpperCase();
-
-const stripLeadingZeros = (val: string) =>
-  val.replace(/^0+/, "") || val;
+/** Kode pelanggan di bawah nama, dengan tanda bila namanya bukan data resmi. */
+const CustomerCode = ({ customer }: { customer: CustomerName }) => (
+  <span className="block text-[11px] font-normal text-slate-500">
+    {customer.source === "kosong" ? (
+      <span className="text-amber-700">Nama belum ada di data pelanggan</span>
+    ) : (
+      <>
+        Kode {customer.code || "-"}
+        {customer.source === "akun" && (
+          <span className="text-amber-700">
+            {" "}
+            • nama akun
+            {customer.accounts > 1 && `, dipakai ${customer.accounts} akun`}
+          </span>
+        )}
+      </>
+    )}
+  </span>
+);
 
 const getStatusBadgeClass = (statusRaw?: string | null) => {
   const s = String(statusRaw || "").trim().toUpperCase();
@@ -200,15 +216,16 @@ export default function PoPelangganPage() {
   const [range, setRange] = useState<DateRange>(() => presetRange("hari"));
   const orderReport = useReport<{ rows: PoNoteItem[]; cut: number }>(
     allowed ? `po:${range.dari}:${range.sampai}` : null,
-    { load: (signal) => fetchOrdersByPeriod(range, signal) }
+    {
+      load: (signal) => fetchOrdersByPeriod(range, signal),
+      // Periode yang sudah lewat tidak mendapat PO baru
+      refreshMs: range.sampai >= presetRange("hari").sampai ? REFRESH_MS : 0,
+    }
   );
-  const debts = useReport(allowed ? "/lap-piutang" : null);
-  const users = useReport(allowed ? "/users" : null);
 
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("SEMUA");
   const [jenisFilter, setJenisFilter] = useState<string>("SEMUA");
-  const [page, setPage] = useState(1);
 
   const [selectedOrder, setSelectedOrder] = useState<PoNoteItem | null>(null);
   const [orderDetails, setOrderDetails] = useState<DetailPoItem[]>([]);
@@ -236,58 +253,13 @@ export default function PoPelangganPage() {
   const [actionMsg, setActionMsg] = useState<string>("");
   const baseUrl = REPORT_API_URL;
 
-  const customerMap = useMemo(() => {
-    const map: Record<string, string> = {};
-    const add = (rawCode: unknown, rawName: unknown, overwrite: boolean) => {
-      const code = normalizeCode(rawCode);
-      const name = String(rawName || "").trim();
-      if (!code || !name) return;
-      for (const key of [code, stripLeadingZeros(code)]) {
-        if (overwrite || !map[key]) map[key] = name;
-      }
-    };
-    // Nama dari laporan piutang diutamakan, sisanya dilengkapi data user.
-    for (const row of debts.data || []) {
-      add(
-        row?.kd_cus ?? row?.KD_CUS,
-        row?.nama ?? row?.NAMA ?? row?.nama_cus ?? row?.nama_pelanggan,
-        true
-      );
-    }
-    for (const u of users.data || []) {
-      add(
-        u?.kd_cus ?? u?.KD_CUS ?? u?.kode_cus ?? u?.kd_plg ?? u?.kode,
-        u?.nama_pelanggan ||
-          u?.nama_cus ||
-          u?.nm_cus ||
-          u?.nama_plg ||
-          u?.nm_plg ||
-          u?.name ||
-          u?.nama ||
-          u?.NAMA ||
-          u?.full_name ||
-          u?.username,
-        false
-      );
-    }
-    return map;
-  }, [debts.data, users.data]);
-
+  const customerOf = useCustomerNames(
+    orderReport.data?.rows || NO_ORDERS,
+    allowed
+  );
   const getCustomerName = useCallback(
-    (order: PoNoteItem) => {
-      const direct = String(
-        order.nama_pelanggan || order.nama_cus || ""
-      ).trim();
-      if (direct) return direct;
-      const code = normalizeCode(order.kd_cus);
-      if (!code) return "-";
-      return (
-        customerMap[code] ||
-        customerMap[stripLeadingZeros(code)] ||
-        String(order.kd_cus)
-      );
-    },
-    [customerMap]
+    (order: PoNoteItem) => customerOf(order).name,
+    [customerOf]
   );
 
   const closeDetail = useCallback(() => {
@@ -574,13 +546,6 @@ export default function PoPelangganPage() {
 
   const totalNilai = filteredOrders.reduce((sum, o) => sum + totalOf(o), 0);
 
-  useEffect(() => setPage(1), [query, statusFilter, jenisFilter, range]);
-  const totalPages = Math.ceil(filteredOrders.length / PER_PAGE) || 1;
-  const currentPage = Math.min(page, totalPages);
-  const shownOrders = filteredOrders.slice(
-    (currentPage - 1) * PER_PAGE,
-    currentPage * PER_PAGE
-  );
   const ready = orderReport.data !== null;
 
   const detailTotal = useMemo(() => sumPoLines(orderDetails), [orderDetails]);
@@ -621,22 +586,37 @@ export default function PoPelangganPage() {
         }`}
       >
         <div className="w-full max-w-none space-y-3 sm:space-y-4">
-          <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-md">
+          <div className="overflow-hidden rounded-t-2xl border border-b-0 border-slate-100 bg-white">
             <ReportHeader
               icon={<FiClipboard className="h-5 w-5" />}
               title="PO Pelanggan"
-              subtitle={`Pesanan masuk ${rangeLabel(range)}`}
+              subtitle={
+                <>
+                  Pesanan masuk {rangeLabel(range)}
+                  {orderReport.updatedAt > 0 && (
+                    <span className="block">
+                      Diperbarui{" "}
+                      {new Date(orderReport.updatedAt).toLocaleTimeString(
+                        "id-ID"
+                      )}
+                    </span>
+                  )}
+                </>
+              }
               busy={orderReport.busy}
               onReload={orderReport.reload}
             />
-            <div className="space-y-3 p-3 sm:p-5">
+            <div className="p-3 pb-0 sm:p-5 sm:pb-0">
               <DateRangeBar
                 range={range}
                 onApply={setRange}
                 onReload={orderReport.reload}
                 busy={orderReport.busy}
               />
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 sm:gap-3">
+            </div>
+          </div>
+          <StickyPanel resetKey={`${query}|${statusFilter}|${jenisFilter}|${range.dari}|${range.sampai}`}>
+              <div className="grid grid-cols-[minmax(64px,1fr)_minmax(148px,1.6fr)] gap-2 sm:grid-cols-2 sm:gap-3">
                 <StatCard
                   label="Jumlah PO"
                   value={ready ? filteredOrders.length : "-"}
@@ -669,6 +649,8 @@ export default function PoPelangganPage() {
                   ))}
                 </select>
               </div>
+          </StickyPanel>
+          <div className="!mt-0 rounded-b-2xl border border-t-0 border-slate-100 bg-white p-3 shadow-md sm:px-5">
               {ready && (
                 <Chips
                   options={statusChips}
@@ -676,7 +658,6 @@ export default function PoPelangganPage() {
                   onChange={setStatusFilter}
                 />
               )}
-            </div>
           </div>
 
           <ReportBody report={orderReport}>
@@ -699,11 +680,11 @@ export default function PoPelangganPage() {
               <>
               {/* Tampilan HP */}
               <div className="space-y-2.5 md:hidden">
-                {shownOrders.map((order) => (
+                {filteredOrders.map((order) => (
                   <div
                     key={String(order.no_tran)}
                     onClick={() => openOrderDetail(order)}
-                    className={`rounded-xl border p-3 shadow-xs active:scale-[0.99] transition cursor-pointer space-y-2 ${getStatusCardClass(
+                    className={`[contain-intrinsic-size:auto_150px] [content-visibility:auto] rounded-xl border p-3 shadow-xs active:scale-[0.99] transition cursor-pointer space-y-2 ${getStatusCardClass(
                       order.status
                     )}`}
                   >
@@ -729,7 +710,12 @@ export default function PoPelangganPage() {
                     <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs pt-1 border-t border-black/5">
                       <div className="flex min-w-0 flex-1 basis-36 items-center gap-1.5 font-semibold text-slate-800">
                         <FiUser className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                        <span className="truncate">{getCustomerName(order)}</span>
+                        <span className="min-w-0">
+                          <span className="block break-words">
+                            {getCustomerName(order)}
+                          </span>
+                          <CustomerCode customer={customerOf(order)} />
+                        </span>
                         {order.jenis && (
                           <span className="text-[10px] bg-white/80 text-slate-700 border border-slate-200 px-1.5 py-0.5 rounded shrink-0">
                             {order.jenis}
@@ -790,7 +776,7 @@ export default function PoPelangganPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white">
-                      {shownOrders.map((order) => (
+                      {filteredOrders.map((order) => (
                         <tr
                           key={String(order.no_tran)}
                           onClick={() => openOrderDetail(order)}
@@ -807,6 +793,7 @@ export default function PoPelangganPage() {
                           </td>
                           <td className="px-3 py-2.5 font-semibold text-slate-900 whitespace-nowrap">
                             {getCustomerName(order)}
+                            <CustomerCode customer={customerOf(order)} />
                           </td>
                           <td className="px-3 py-2.5 text-slate-600 max-w-[280px] truncate">
                             {order.ket || "-"}
@@ -841,12 +828,9 @@ export default function PoPelangganPage() {
                   </table>
                 </div>
               </div>
-              <Pager
-                page={currentPage}
-                totalPages={totalPages}
-                onPage={setPage}
-                info={`${filteredOrders.length} PO`}
-              />
+              <p className="pt-1 text-center text-xs text-slate-500">
+                {filteredOrders.length} PO
+              </p>
               </>
               )}
             </>
@@ -877,6 +861,7 @@ export default function PoPelangganPage() {
                   <span className="font-bold text-white print:text-slate-900">
                     {getCustomerName(selectedOrder)}
                   </span>{" "}
+                  ({customerOf(selectedOrder).code || "-"}){" "}
                   | Admin: {selectedOrder.nama_adm || "-"}
                 </p>
               </div>

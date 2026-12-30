@@ -67,14 +67,25 @@ export function usePoTotals(
   loadRef.current = loadRows;
   wrongRef.current = onWrong;
   const knownRef = useRef<Totals>({});
+  // Dihitung saat PO masih baru; barangnya mungkin belum terkirim semua
+  const earlyRef = useRef(new Set<string>());
+  // Popupnya sudah dibuka: kartu harus sama persis dengan popup
+  const openedRef = useRef(new Set<string>());
 
-  const remember = useCallback((po: any, rows: any[]) => {
+  const remember = useCallback((po: any, rows: any[], opened = true) => {
     if (rows.length === 0) return;
     const key = keyOf(po);
+    if (opened) openedRef.current.add(key);
+    else openedRef.current.delete(key);
     const total = sumPoLines(rows);
     knownRef.current = { ...knownRef.current, [key]: total };
     setTotals(knownRef.current);
-    if (isSettled(po)) addToStore(key, total);
+    if (isSettled(po)) {
+      earlyRef.current.delete(key);
+      addToStore(key, total);
+    } else {
+      earlyRef.current.add(key);
+    }
   }, []);
 
   useEffect(() => {
@@ -84,13 +95,19 @@ export function usePoTotals(
     setTotals(knownRef.current);
 
     const abort = new AbortController();
-    const queue = candidates.filter((po) => !(keyOf(po) in knownRef.current));
+    const queue = candidates.filter((po) => {
+      const key = keyOf(po);
+      return (
+        !(key in knownRef.current) ||
+        (earlyRef.current.has(key) && isSettled(po))
+      );
+    });
     const work = async () => {
       while (queue.length > 0 && !abort.signal.aborted) {
         const po = queue.shift();
         try {
           const rows = await loadRef.current(poNumber(po), abort.signal);
-          if (!abort.signal.aborted) remember(po, rows);
+          if (!abort.signal.aborted) remember(po, rows, false);
         } catch {
           // Gagal dihitung: kartu memakai total dari server
         }
@@ -113,7 +130,14 @@ export function usePoTotals(
 
   return {
     remember,
-    totalOf: (po: any): number => totals[keyOf(po)] ?? savedPoTotal(po),
+    totalOf: (po: any): number => {
+      const key = keyOf(po);
+      const saved = savedPoTotal(po);
+      const counted = totals[key] ?? saved;
+      return earlyRef.current.has(key) && !openedRef.current.has(key)
+        ? Math.max(counted, saved)
+        : counted;
+    },
     isChecking: (po: any): boolean =>
       checking && needsCheck(po) && !(keyOf(po) in totals),
   };

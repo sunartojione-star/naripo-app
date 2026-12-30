@@ -1,27 +1,26 @@
 "use client";
 
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import Head from "next/head";
 import Layout from "@/components/Layout";
 import {
-  FiArrowLeft,
-  FiSearch,
   FiUsers,
   FiEdit2,
   FiSave,
   FiX,
   FiCheckCircle,
   FiAlertCircle,
-  FiRefreshCw,
   FiMail,
 } from "react-icons/fi";
 import {
   AccessCheck,
   Chips,
   EmptyBox,
-  Pager,
   ReportBody,
-  useGoBack,
+  ReportHeader,
+  SearchBox,
+  StickyPanel,
+  StickyTable,
 } from "@/components/ReportParts";
 import { useReport, useStaffAccess } from "@/hooks/useReport";
 
@@ -53,8 +52,6 @@ const ROLE_LABEL: Record<string, string> = {
   admin: "Admin",
 };
 
-const PER_PAGE = 50;
-
 const normalizeRole = (u: UserItem): string => {
   const raw = String(u.role || u.Hak || u.level_user || "")
     .trim()
@@ -64,14 +61,12 @@ const normalizeRole = (u: UserItem): string => {
 };
 
 export default function DataUsersPage() {
-  const goBack = useGoBack();
   const allowed = useStaffAccess(false);
   const report = useReport<UserItem[]>(allowed ? "/users" : null);
   const loading = report.busy;
   const fetchUsers = report.reload;
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<string>("semua");
-  const [page, setPage] = useState(1);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   // State Modal Edit User
@@ -237,13 +232,6 @@ export default function DataUsersPage() {
     [foundUsers, roleFilter]
   );
 
-  useEffect(() => setPage(1), [query, roleFilter]);
-
-  const totalPages = Math.ceil(filteredUsers.length / PER_PAGE) || 1;
-  const currentPage = Math.min(page, totalPages);
-  const startIndex = (currentPage - 1) * PER_PAGE;
-  const shownUsers = filteredUsers.slice(startIndex, startIndex + PER_PAGE);
-
   if (!allowed) {
     return (
       <Layout>
@@ -258,44 +246,21 @@ export default function DataUsersPage() {
         <title>Data Users - Naripo</title>
       </Head>
 
-      <div className="w-full max-w-5xl mx-auto px-2.5 sm:px-4 py-3 sm:py-6 min-h-screen text-xs space-y-3 pb-24">
-        {/* HEADER */}
-        <div className="flex items-center justify-between bg-slate-100 border border-slate-200 rounded-2xl px-3.5 py-2.5">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-violet-100 text-violet-700 flex items-center justify-center shrink-0">
-              <FiUsers className="w-4 h-4" />
-            </div>
-            <div>
-              <h1 className="font-bold text-slate-800 text-sm sm:text-base leading-tight">
-                Data Users
-              </h1>
-              <p className="text-[11px] text-slate-500">
-                Ubah nama, email, kode, hak akses, dan password
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={fetchUsers}
-              className="p-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700"
-              title="Muat Ulang"
-            >
-              <FiRefreshCw
-                className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
-              />
-            </button>
-            <button
-              type="button"
-              onClick={goBack}
-              className="inline-flex items-center gap-1 bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-xl border border-slate-300 font-semibold text-xs active:scale-95 transition"
-            >
-              <FiArrowLeft /> Kembali
-            </button>
-          </div>
+      <div className="w-full bg-slate-50/70 px-2.5 sm:px-4 py-3 sm:py-6 min-h-screen text-xs space-y-3 pb-24">
+        <div className="overflow-hidden rounded-t-2xl border border-b-0 border-slate-100 bg-white">
+          <ReportHeader
+            icon={<FiUsers className="h-5 w-5" />}
+            title="Data Users"
+            subtitle="Ubah nama, email, kode, hak akses, dan password"
+            busy={loading}
+            onReload={fetchUsers}
+          />
         </div>
 
+        <StickyPanel
+          resetKey={`${query}|${roleFilter}`}
+          className="rounded-b-2xl border border-t-0 border-slate-100 bg-white p-3 shadow-md sm:px-5 sm:py-4"
+        >
         {/* NOTIFIKASI */}
         {successMsg && (
           <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center gap-2">
@@ -304,26 +269,11 @@ export default function DataUsersPage() {
           </div>
         )}
 
-        {/* PENCARIAN */}
-        <div className="relative">
-          <FiSearch className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari nama, email, kode, atau hak akses"
-            className="w-full pl-9 pr-8 py-2 bg-white border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-500"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-            >
-              <FiX className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+        <SearchBox
+          value={searchQuery}
+          onChange={setSearchQuery}
+          placeholder="Cari nama, email, kode, atau hak akses"
+        />
 
         {report.data && (
           <Chips
@@ -332,6 +282,7 @@ export default function DataUsersPage() {
             onChange={setRoleFilter}
           />
         )}
+        </StickyPanel>
 
         {/* KONTEN */}
         <ReportBody report={report}>
@@ -344,17 +295,17 @@ export default function DataUsersPage() {
           <>
             {/* TAMPILAN HP: KARTU COMPACT */}
             <div className="grid grid-cols-1 gap-2 md:hidden">
-              {shownUsers.map((u, idx) => {
+              {filteredUsers.map((u, idx) => {
                 const roleVal = normalizeRole(u);
                 return (
                   <div
                     key={u.id}
-                    className="bg-white rounded-xl border border-slate-200 p-3 flex items-center justify-between gap-2 shadow-xs"
+                    className="[contain-intrinsic-size:auto_70px] [content-visibility:auto] bg-white rounded-xl border border-slate-200 p-3 flex items-center justify-between gap-2 shadow-xs"
                   >
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-[10px] font-mono text-slate-400">
-                          {startIndex + idx + 1}.
+                          {idx + 1}.
                         </span>
                         <span className="font-bold text-slate-800 text-xs truncate">
                           {u.name || u.nama || "-"}
@@ -384,7 +335,7 @@ export default function DataUsersPage() {
                     <button
                       type="button"
                       onClick={() => openEditModal(u)}
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold text-[11px] shrink-0 active:scale-95 transition"
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] shrink-0 active:scale-95 transition"
                     >
                       <FiEdit2 className="w-3 h-3" /> Edit
                     </button>
@@ -394,8 +345,8 @@ export default function DataUsersPage() {
             </div>
 
             {/* TAMPILAN PC: TABEL PENUH */}
-            <div className="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-              <div className="overflow-x-auto">
+            <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-xs">
+              <StickyTable resetKey={`${query}|${roleFilter}`}>
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-semibold">
@@ -408,12 +359,12 @@ export default function DataUsersPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {shownUsers.map((u, idx) => {
+                    {filteredUsers.map((u, idx) => {
                       const roleVal = normalizeRole(u);
                       return (
-                        <tr key={u.id} className="hover:bg-violet-50/40">
+                        <tr key={u.id} className="hover:bg-blue-50/40">
                           <td className="p-2.5 text-center font-mono text-slate-500">
-                            {startIndex + idx + 1}
+                            {idx + 1}
                           </td>
                           <td className="p-2.5 font-bold text-slate-800">
                             {u.name || u.nama || "-"}
@@ -437,7 +388,7 @@ export default function DataUsersPage() {
                             <button
                               type="button"
                               onClick={() => openEditModal(u)}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white font-bold text-[11px] active:scale-95 transition"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] active:scale-95 transition"
                             >
                               <FiEdit2 className="w-3 h-3" /> Edit
                             </button>
@@ -447,14 +398,11 @@ export default function DataUsersPage() {
                     })}
                   </tbody>
                 </table>
-              </div>
+              </StickyTable>
             </div>
-            <Pager
-              page={currentPage}
-              totalPages={totalPages}
-              onPage={setPage}
-              info={`${filteredUsers.length} user`}
-            />
+            <p className="pt-1 text-center text-xs text-slate-500">
+              Semua {filteredUsers.length} user sudah tampil
+            </p>
           </>
             )
           }
@@ -466,7 +414,7 @@ export default function DataUsersPage() {
             <div className="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
               <div className="p-3.5 bg-slate-900 text-white flex items-center justify-between">
                 <span className="font-bold text-sm flex items-center gap-1.5">
-                  <FiEdit2 className="w-4 h-4 text-violet-400" /> Edit Data User
+                  <FiEdit2 className="w-4 h-4 text-blue-400" /> Edit Data User
                 </span>
                 <button
                   type="button"
@@ -494,7 +442,7 @@ export default function DataUsersPage() {
                     required
                     value={formNama}
                     onChange={(e) => setFormNama(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-violet-500"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-blue-500"
                   />
                 </div>
 
@@ -508,7 +456,7 @@ export default function DataUsersPage() {
                     value={formEmail}
                     onChange={(e) => setFormEmail(e.target.value)}
                     placeholder="contoh@gmail.com"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-violet-500"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-blue-500"
                   />
                 </div>
 
@@ -521,7 +469,7 @@ export default function DataUsersPage() {
                       type="text"
                       value={formKdCus}
                       onChange={(e) => setFormKdCus(e.target.value)}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-mono font-bold text-blue-700 focus:outline-none focus:border-violet-500"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-mono font-bold text-blue-700 focus:outline-none focus:border-blue-500"
                     />
                   </div>
 
@@ -532,7 +480,7 @@ export default function DataUsersPage() {
                     <select
                       value={formRole}
                       onChange={(e) => setFormRole(e.target.value)}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-800 bg-white focus:outline-none focus:border-violet-500"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-800 bg-white focus:outline-none focus:border-blue-500"
                     >
                       <option value="customer">Customer – belanja saja</option>
                       <option value="karyawan">Karyawan – stok opname</option>
@@ -553,7 +501,7 @@ export default function DataUsersPage() {
                     value={formPassword}
                     onChange={(e) => setFormPassword(e.target.value)}
                     placeholder="Kosongkan bila tidak diganti"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-violet-500"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-blue-500"
                   />
                 </div>
 
@@ -569,7 +517,7 @@ export default function DataUsersPage() {
                   <button
                     type="submit"
                     disabled={saving}
-                    className="flex-1 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50"
+                    className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50"
                   >
                     <FiSave className="w-4 h-4" />
                     <span>{saving ? "Menyimpan..." : "Simpan"}</span>

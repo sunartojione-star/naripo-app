@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import Head from "next/head";
 import { useRouter } from "next/router";
 import { FiFileText } from "react-icons/fi";
@@ -7,11 +7,12 @@ import {
   AccessCheck,
   Chips,
   EmptyBox,
-  Pager,
   ReportBody,
   ReportHeader,
   SearchBox,
   StatCard,
+  StickyPanel,
+  StickyTable,
 } from "@/components/ReportParts";
 import {
   pickRows,
@@ -21,7 +22,6 @@ import {
 } from "@/hooks/useReport";
 import { formatAmount, formatDMY, toNumber } from "@/utils/reportFormat";
 
-const PER_PAGE = 50;
 const LIST_PATH = "/laporan/hutangsupplier";
 
 /**
@@ -91,7 +91,6 @@ export default function DetailHutangSupplierPage() {
   );
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"semua" | "lewat">("semua");
-  const [page, setPage] = useState(1);
   const query = useDeferredValue(search.trim().toLowerCase());
 
   const all = useMemo(() => report.data || [], [report.data]);
@@ -107,8 +106,6 @@ export default function DetailHutangSupplierPage() {
   const sum = (list: any[]) =>
     list.reduce((acc, item) => acc + toNumber(item.saldo_hutang), 0);
 
-  useEffect(() => setPage(1), [query, filter]);
-
   if (!allowed) {
     return (
       <Layout>
@@ -118,9 +115,6 @@ export default function DetailHutangSupplierPage() {
   }
 
   const ready = report.data !== null;
-  const totalPages = Math.ceil(rows.length / PER_PAGE) || 1;
-  const current = Math.min(page, totalPages);
-  const shown = rows.slice((current - 1) * PER_PAGE, current * PER_PAGE);
 
   // Datang dari daftar supplier: mundur satu langkah. Membuka halaman daftar
   // sekali lagi membuat tombol Kembali di sana berputar ke rincian ini.
@@ -136,7 +130,7 @@ export default function DetailHutangSupplierPage() {
       </Head>
       <div className="min-h-screen bg-slate-50/70 px-2.5 pb-20 pt-2.5 sm:px-4 sm:py-6">
         <div className="space-y-3 sm:space-y-4">
-          <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-md">
+          <div className="overflow-hidden rounded-t-2xl border border-b-0 border-slate-100 bg-white">
             <ReportHeader
               icon={<FiFileText className="h-5 w-5" />}
               title={nama || kdSp || "Rincian Hutang"}
@@ -145,15 +139,22 @@ export default function DetailHutangSupplierPage() {
               onReload={report.reload}
               onBack={goBack}
             />
-            <div className="space-y-3 p-3 sm:p-5">
+          </div>
+
+          <StickyPanel
+            resetKey={`${query}|${filter}`}
+            className="rounded-b-2xl border border-t-0 border-slate-100 bg-white p-3 shadow-md sm:px-5 sm:py-4"
+          >
               <div className="grid grid-cols-2 gap-2 sm:gap-3">
                 <StatCard
+                  compact
                   label="Total Sisa Hutang"
                   value={ready ? formatAmount(sum(all)) : "-"}
                   note={ready ? `${all.length} faktur` : undefined}
                   tone="rose"
                 />
                 <StatCard
+                  compact
                   label="Lewat Jatuh Tempo"
                   value={ready ? formatAmount(sum(late)) : "-"}
                   note={ready ? `${late.length} faktur` : undefined}
@@ -173,8 +174,7 @@ export default function DetailHutangSupplierPage() {
                   { id: "lewat", label: "Lewat tempo", count: ready ? late.length : undefined },
                 ]}
               />
-            </div>
-          </div>
+          </StickyPanel>
 
           {router.isReady && !kdSp ? (
             <EmptyBox>
@@ -193,10 +193,10 @@ export default function DetailHutangSupplierPage() {
                   <>
                     {/* HP */}
                     <div className="space-y-2 md:hidden">
-                      {shown.map((item, index) => (
+                      {rows.map((item, index) => (
                         <div
                           key={`${item.no_hutang}-${index}`}
-                          className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3 text-xs"
+                          className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3 text-xs [contain-intrinsic-size:auto_92px] [content-visibility:auto]"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <span className="break-all font-extrabold text-slate-800">
@@ -226,7 +226,8 @@ export default function DetailHutangSupplierPage() {
                     </div>
 
                     {/* PC */}
-                    <div className="hidden overflow-x-auto rounded-2xl border border-slate-200 bg-white md:block">
+                    <div className="hidden rounded-2xl border border-slate-200 bg-white md:block">
+                      <StickyTable resetKey={`${query}|${filter}`}>
                       <table className="w-full border-collapse text-sm">
                         <thead className="border-b border-slate-200 bg-slate-100 text-xs text-slate-700">
                           <tr>
@@ -241,7 +242,7 @@ export default function DetailHutangSupplierPage() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 tabular-nums text-slate-700">
-                          {shown.map((item, index) => (
+                          {rows.map((item, index) => (
                             <tr
                               key={`${item.no_hutang}-${index}`}
                               className="whitespace-nowrap hover:bg-blue-50/50"
@@ -274,13 +275,12 @@ export default function DetailHutangSupplierPage() {
                           ))}
                         </tbody>
                       </table>
+                      </StickyTable>
                     </div>
-                    <Pager
-                      page={current}
-                      totalPages={totalPages}
-                      onPage={setPage}
-                      info={`${rows.length} faktur • ${formatAmount(sum(rows))}`}
-                    />
+                    <p className="pt-1 text-center text-xs text-slate-500">
+                      Semua {rows.length} faktur sudah tampil •{" "}
+                      {formatAmount(sum(rows))}
+                    </p>
                   </>
                 )
               }

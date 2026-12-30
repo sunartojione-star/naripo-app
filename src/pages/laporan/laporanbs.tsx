@@ -1,19 +1,22 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useDeferredValue, useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/router";
 import Head from "next/head";
 import Layout from "@/components/Layout";
 import {
+  ReportHeader,
+  SearchBox,
+  StatCard,
+  StickyPanel,
+} from "@/components/ReportParts";
+import {
   FiFileText,
   FiCalendar,
   FiUser,
-  FiArrowLeft,
   FiClock,
   FiFilter,
   FiRotateCcw,
-  FiChevronLeft,
-  FiChevronRight,
   FiPrinter,
 } from "react-icons/fi";
 
@@ -35,6 +38,9 @@ const formatDisplayDate = (isoDate: string) => {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 };
 
+const nilaiBs = (item: any): number =>
+  parseFloat(item.nilai_sementara || item.nilai_asli || 0) || 0;
+
 export default function LaporanBSPage() {
   const router = useRouter();
   const [authChecked, setAuthChecked] = useState<boolean>(false);
@@ -49,9 +55,8 @@ export default function LaporanBSPage() {
   const [endDate, setEndDate] = useState<string>(defaultRange.today);
   const [selectedStatus, setSelectedStatus] = useState<string>("ALL");
 
-  // --- STATE PAGINATION ---
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [itemsPerPage, setItemsPerPage] = useState<number>(10);
+  const [search, setSearch] = useState<string>("");
+  const query = useDeferredValue(search.trim().toLowerCase());
 
   useEffect(() => {
     const token =
@@ -83,11 +88,6 @@ export default function LaporanBSPage() {
     setAuthChecked(true);
     fetchLaporan();
   }, [router]);
-
-  // Reset ke halaman 1 setiap kali filter berubah
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [startDate, endDate, selectedStatus, itemsPerPage]);
 
   const fetchLaporan = async () => {
     setLoading(true);
@@ -183,19 +183,28 @@ export default function LaporanBSPage() {
     });
   }, [reports, selectedStatus, startDate, endDate]);
 
-  // --- LOGIKA PAGINATION ---
-  const totalPages = Math.ceil(filteredReports.length / itemsPerPage) || 1;
-
-  const paginatedReports = useMemo(() => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    return filteredReports.slice(startIndex, startIndex + itemsPerPage);
-  }, [filteredReports, currentPage, itemsPerPage]);
+  const shownReports = useMemo(
+    () =>
+      query
+        ? filteredReports.filter((item) =>
+            [item.kd_tran || item.id, item.ket].some((v) =>
+              String(v ?? "").toLowerCase().includes(query)
+            )
+          )
+        : filteredReports,
+    [filteredReports, query]
+  );
+  const totalShown = useMemo(
+    () => shownReports.reduce((sum, item) => sum + nilaiBs(item), 0),
+    [shownReports]
+  );
+  const ready = !loading && !error;
 
   const handleResetFilter = () => {
     setStartDate("");
     setEndDate("");
     setSelectedStatus("ALL");
-    setCurrentPage(1);
+    setSearch("");
   };
 
   const getStatusBadgeStyle = (statusRaw: string) => {
@@ -395,29 +404,16 @@ export default function LaporanBSPage() {
         <title>Laporan BS - Naripo</title>
       </Head>
 
-      <div className="w-full max-w-none px-2.5 sm:px-4 py-3 sm:py-6 min-h-screen">
-        {/* Header Title Ringkas */}
-        <div className="flex items-center justify-between mb-3 sm:mb-5">
-          <div className="flex items-center gap-2">
-            <div className="p-2 bg-blue-100 text-blue-600 rounded-xl">
-              <FiFileText className="w-4 h-4 sm:w-5 sm:h-5" />
-            </div>
-            <h1 className="text-base sm:text-xl font-bold text-gray-800">
-              Laporan BS Pelanggan
-            </h1>
-          </div>
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="flex items-center gap-1 text-xs sm:text-sm font-semibold text-gray-600 hover:text-blue-600 bg-gray-100 hover:bg-blue-50 px-2.5 py-1.5 rounded-lg transition"
-          >
-            <FiArrowLeft className="w-3.5 h-3.5" />
-            <span>Kembali</span>
-          </button>
-        </div>
-
-        {/* Panel Filter Ringkas (2 Kolom Tanggal DD/MM/YYYY + Status) */}
-        <div className="bg-white p-3 sm:p-4 rounded-2xl shadow-xs border border-gray-100 mb-3.5 sm:mb-5">
+      <div className="min-h-screen w-full space-y-3 bg-slate-50/70 px-2.5 pb-20 pt-2.5 sm:space-y-4 sm:px-4 sm:py-6">
+        <div className="overflow-hidden rounded-t-2xl border border-b-0 border-slate-100 bg-white">
+          <ReportHeader
+            icon={<FiFileText className="h-5 w-5" />}
+            title="Laporan BS Pelanggan"
+            subtitle="Riwayat BS dan cetak nota"
+            busy={loading}
+            onReload={fetchLaporan}
+          />
+          <div className="p-3 pb-0 sm:p-5 sm:pb-0">
           <div className="flex items-center gap-1.5 font-bold text-xs sm:text-sm text-gray-700 mb-2.5 pb-2 border-b border-gray-100">
             <FiFilter className="text-blue-600 w-3.5 h-3.5" />
             <span>Filter Laporan BS</span>
@@ -498,7 +494,33 @@ export default function LaporanBSPage() {
               </button>
             </div>
           </div>
+          </div>
         </div>
+
+        {/* Total dan pencarian tetap terlihat saat digulir */}
+        <StickyPanel
+          resetKey={`${query}|${startDate}|${endDate}|${selectedStatus}`}
+          className="rounded-b-2xl border border-t-0 border-slate-100 bg-white p-3 shadow-md sm:px-5 sm:py-4"
+        >
+          <div className="grid grid-cols-[minmax(148px,1.6fr)_minmax(64px,1fr)] gap-2 sm:grid-cols-2 sm:gap-3">
+            <StatCard
+              compact
+              label={`Total Nilai BS${query ? " (hasil cari)" : ""}`}
+              value={ready ? `Rp ${totalShown.toLocaleString("id-ID")}` : "-"}
+              tone="blue"
+            />
+            <StatCard
+              compact
+              label="Jumlah BS"
+              value={ready ? shownReports.length.toLocaleString("id-ID") : "-"}
+            />
+          </div>
+          <SearchBox
+            value={search}
+            onChange={setSearch}
+            placeholder="Cari no. transaksi atau keterangan"
+          />
+        </StickyPanel>
 
         {/* Content Table & List */}
         {loading ? (
@@ -518,12 +540,14 @@ export default function LaporanBSPage() {
               Coba Lagi
             </button>
           </div>
-        ) : filteredReports.length === 0 ? (
+        ) : shownReports.length === 0 ? (
           <div className="bg-white rounded-2xl p-8 text-center shadow-xs border border-gray-100">
             <p className="text-gray-500 text-xs sm:text-sm mb-3">
-              Tidak ada data laporan BS yang sesuai dengan filter.
+              {query
+                ? `"${search}" tidak ditemukan pada pilihan ini.`
+                : "Tidak ada data laporan BS yang sesuai dengan filter."}
             </p>
-            {(startDate || endDate || selectedStatus !== "ALL") && (
+            {(startDate || endDate || query || selectedStatus !== "ALL") && (
               <button
                 onClick={handleResetFilter}
                 className="inline-flex items-center gap-1.5 bg-blue-600 text-white px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold hover:bg-blue-700 transition"
@@ -535,10 +559,8 @@ export default function LaporanBSPage() {
         ) : (
           <>
             <div className="space-y-3 sm:space-y-4">
-              {paginatedReports.map((item: any, idx: number) => {
-                const totalNilai = parseFloat(
-                  item.nilai_sementara || item.nilai_asli || 0
-                );
+              {shownReports.map((item: any, idx: number) => {
+                const totalNilai = nilaiBs(item);
                 const kdTran = item.kd_tran || item.id;
                 const isPrinting = printingId === kdTran;
                 const statusCek =
@@ -547,7 +569,7 @@ export default function LaporanBSPage() {
                 return (
                   <div
                     key={kdTran || idx}
-                    className="bg-white rounded-2xl p-3.5 sm:p-5 shadow-xs border border-gray-100 hover:shadow-md transition"
+                    className="bg-white rounded-2xl p-3.5 sm:p-5 shadow-xs border border-gray-100 hover:shadow-md transition [contain-intrinsic-size:auto_160px] [content-visibility:auto] sm:[contain-intrinsic-size:auto_144px]"
                   >
                     {/* Header Transaksi + Status & Print */}
                     <div className="flex items-center justify-between gap-2 border-b border-gray-100 pb-2.5 mb-2.5">
@@ -624,57 +646,9 @@ export default function LaporanBSPage() {
               })}
             </div>
 
-            {/* Panel Pagination Responsif */}
-            <div className="bg-white rounded-2xl p-3 sm:p-4 mt-5 shadow-xs border border-gray-100 flex flex-col sm:flex-row justify-between items-center gap-3">
-              <div className="flex items-center gap-2 text-xs sm:text-sm text-gray-600">
-                <span>Tampilkan:</span>
-                <select
-                  value={itemsPerPage}
-                  onChange={(e) => setItemsPerPage(Number(e.target.value))}
-                  className="border border-gray-300 rounded px-2 py-1 text-xs sm:text-sm bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                >
-                  <option value={5}>5</option>
-                  <option value={10}>10</option>
-                  <option value={20}>20</option>
-                  <option value={50}>50</option>
-                </select>
-                <span>
-                  dari total <strong>{filteredReports.length}</strong> data
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCurrentPage((prev) => Math.max(prev - 1, 1))
-                  }
-                  disabled={currentPage === 1}
-                  className="p-1.5 sm:p-2 border rounded-lg text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:hover:bg-white transition"
-                  title="Sebelumnya"
-                >
-                  <FiChevronLeft className="w-4 h-4" />
-                </button>
-
-                <div className="flex items-center px-2">
-                  <span className="text-xs sm:text-sm font-semibold text-gray-700">
-                    Halaman {currentPage} dari {totalPages}
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCurrentPage((prev) => Math.min(prev + 1, totalPages))
-                  }
-                  disabled={currentPage === totalPages}
-                  className="p-1.5 sm:p-2 border rounded-lg text-gray-600 hover:bg-gray-100 disabled:opacity-40 disabled:hover:bg-white transition"
-                  title="Selanjutnya"
-                >
-                  <FiChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
+            <p className="pt-1 text-center text-xs text-slate-500">
+              Semua {shownReports.length} BS sudah tampil
+            </p>
           </>
         )}
       </div>

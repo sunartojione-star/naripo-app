@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/router";
 import {
   FiAlertCircle,
@@ -97,6 +97,106 @@ export function ReportHeader({
   );
 }
 
+/**
+ * Bagian yang tetap diam di bawah kepala halaman saat daftar digulir; dilepas
+ * bila layar terlalu pendek. `resetKey` berubah = hasil dibaca dari atas lagi.
+ */
+export function StickyPanel({
+  resetKey,
+  className = "border-x border-slate-100 bg-white p-3 shadow-sm sm:px-5 sm:py-4",
+  children,
+}: {
+  resetKey: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const topRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // Batas bawah bagian ini dipakai StickyTable untuk menempelkan judul kolom.
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const root = document.documentElement.style;
+    const measure = () => {
+      const css = getComputedStyle(panel);
+      const height = css.position === "sticky" ? panel.offsetHeight : 0;
+      root.setProperty("--panel-bottom", `${(parseFloat(css.top) || 0) + height}px`);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      root.removeProperty("--panel-bottom");
+    };
+  }, []);
+  useEffect(() => {
+    const top = topRef.current;
+    const panel = panelRef.current;
+    if (!top || !panel) return;
+    // Sudah menempel = baris pertama bisa tertutup, walau baru sedikit.
+    const stuckAt = parseFloat(getComputedStyle(panel).top) || 0;
+    if (top.getBoundingClientRect().top < stuckAt) top.scrollIntoView();
+  }, [resetKey]);
+  return (
+    <>
+      <div ref={topRef} className="!mt-0 scroll-mt-14 sm:scroll-mt-16" />
+      <div
+        ref={panelRef}
+        data-sticky
+        className={`sticky top-14 z-30 !mt-0 space-y-2.5 sm:top-16 [@media(max-height:480px)]:static ${className}`}
+      >
+        {children}
+      </div>
+    </>
+  );
+}
+
+/**
+ * Kotak tabel untuk PC. Bila tabel muat, ikut gulir halaman dan judul kolomnya
+ * berhenti di bawah StickyPanel. Bila tabel lebih lebar dari layar, digulir di
+ * dalam kotak supaya tetap bisa digeser ke samping.
+ */
+export function StickyTable({
+  resetKey = "",
+  children,
+}: {
+  resetKey?: string;
+  children: ReactNode;
+}) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [fits, setFits] = useState(true);
+  useEffect(() => {
+    const box = boxRef.current;
+    const table = box?.querySelector("table");
+    if (!box || !table) return;
+    const measure = () => setFits(table.offsetWidth <= box.clientWidth + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    observer.observe(table);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    if (boxRef.current) boxRef.current.scrollTop = 0;
+  }, [resetKey]);
+  return (
+    <div
+      ref={boxRef}
+      data-table={fits ? "halaman" : "kotak"}
+      className={`[&_thead]:sticky [&_thead]:z-20 [&_thead]:shadow-sm ${
+        fits
+          ? "[&_thead]:top-[var(--panel-bottom,0px)]"
+          : "max-h-[max(320px,calc(100dvh-var(--panel-bottom,8rem)-14rem))] overflow-auto lg:max-h-[max(320px,calc(100dvh-var(--panel-bottom,8rem)-10rem))] [&_thead]:top-0"
+      }`}
+    >
+      {children}
+    </div>
+  );
+}
+
 const TONES = {
   blue: "border-blue-100 text-blue-700",
   rose: "border-rose-100 text-rose-600",
@@ -110,18 +210,27 @@ export function StatCard({
   value,
   note,
   tone = "slate",
+  compact = false,
 }: {
-  label: string;
+  label: ReactNode;
   value: ReactNode;
   note?: ReactNode;
   tone?: keyof typeof TONES;
+  /** Rapat, untuk rupiah berdampingan di HP kecil tanpa turun baris */
+  compact?: boolean;
 }) {
   return (
-    <div className={`min-w-0 rounded-xl border bg-white p-3 ${TONES[tone]}`}>
+    <div className={`min-w-0 rounded-xl border bg-white ${
+        compact ? "px-2 py-2 sm:p-3" : "p-3"
+      } ${TONES[tone]}`}>
       <p className="text-[11px] font-semibold leading-tight text-slate-500">
         {label}
       </p>
-      <p className="mt-1 break-words text-sm font-extrabold tabular-nums sm:text-lg">
+      <p
+        className={`break-words font-extrabold tabular-nums sm:text-lg ${
+          compact ? "mt-0.5 text-[clamp(10px,3.5vw,14px)] tracking-tight sm:tracking-normal" : "mt-1 text-sm"
+        }`}
+      >
         {value}
       </p>
       {note && (

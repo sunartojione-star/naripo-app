@@ -8,10 +8,11 @@ import {
   Chips,
   DateRangeBar,
   EmptyBox,
-  Pager,
   ReportBody,
   ReportHeader,
   StatCard,
+  StickyPanel,
+  StickyTable,
 } from "@/components/ReportParts";
 import { useReport, useStaffAccess } from "@/hooks/useReport";
 import {
@@ -27,8 +28,6 @@ const LabaRugiChart = dynamic(() => import("@/components/LabaRugiChart"), {
   ssr: false,
   loading: () => <div className="h-full animate-pulse rounded-xl bg-slate-100" />,
 });
-
-const DAYS_PER_PAGE = 31;
 
 interface Column {
   key: string;
@@ -99,7 +98,6 @@ export default function LaporanLabaRugiPage() {
   const [range, setRange] = useState<DateRange>(() => presetRange("bulan"));
   const [view, setView] = useState<"ringkas" | "lengkap">("ringkas");
   const [openDay, setOpenDay] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
 
   const report = useReport(
     allowed
@@ -109,7 +107,6 @@ export default function LaporanLabaRugiPage() {
   );
 
   useEffect(() => {
-    setPage(1);
     setOpenDay(null);
   }, [range]);
 
@@ -155,8 +152,6 @@ export default function LaporanLabaRugiPage() {
 
   const ready = report.data !== null;
   const groups = view === "ringkas" ? GROUPS.slice(0, 1) : GROUPS;
-  const totalPages = Math.ceil(rows.length / DAYS_PER_PAGE) || 1;
-  const shown = rows.slice((page - 1) * DAYS_PER_PAGE, page * DAYS_PER_PAGE);
   const stat = (key: string) => (ready ? formatAmount(totals[key]) : "-");
 
   return (
@@ -166,7 +161,7 @@ export default function LaporanLabaRugiPage() {
       </Head>
       <div className="min-h-screen bg-slate-50/70 px-2.5 pb-20 pt-2.5 sm:px-4 sm:py-6">
         <div className="space-y-3 sm:space-y-4">
-          <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-md">
+          <div className="overflow-hidden rounded-t-2xl border border-b-0 border-slate-100 bg-white">
             <ReportHeader
               icon={<FiBarChart2 className="h-5 w-5" />}
               title="Rekap Penjualan & Laba Rugi"
@@ -174,7 +169,7 @@ export default function LaporanLabaRugiPage() {
               busy={report.busy}
               onReload={report.reload}
             />
-            <div className="space-y-3 p-3 sm:p-5">
+            <div className="p-3 pb-0 sm:p-5 sm:pb-0">
               <DateRangeBar
                 range={range}
                 onApply={setRange}
@@ -182,14 +177,20 @@ export default function LaporanLabaRugiPage() {
                 busy={report.busy}
                 lock
               />
-              <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
-                <StatCard label="Total Penjualan" value={stat("saldo_awal")} tone="blue" />
-                <StatCard label="Total Omset Cash" value={stat("omset")} tone="emerald" />
-                <StatCard label="Total Keuntungan" value={stat("setor_kasir")} tone="amber" />
-                <StatCard label="Gross Profit" value={stat("saldo_akhir")} tone="blue" />
-              </div>
             </div>
           </div>
+
+          <StickyPanel
+            resetKey={`${range.dari}|${range.sampai}`}
+            className="rounded-b-2xl border border-t-0 border-slate-100 bg-white p-3 shadow-md sm:px-5 sm:py-4"
+          >
+            <div className="grid grid-cols-2 gap-2 sm:gap-3 md:grid-cols-4">
+              <StatCard compact label="Total Penjualan" value={stat("saldo_awal")} tone="blue" />
+              <StatCard compact label="Total Omset Cash" value={stat("omset")} tone="emerald" />
+              <StatCard compact label="Total Keuntungan" value={stat("setor_kasir")} tone="amber" />
+              <StatCard compact label="Gross Profit" value={stat("saldo_akhir")} tone="blue" />
+            </div>
+          </StickyPanel>
 
           <ReportBody report={report}>
             {() =>
@@ -210,7 +211,7 @@ export default function LaporanLabaRugiPage() {
                   <div className="space-y-2.5 md:hidden">
                     {[
                       { id: "total", title: "TOTAL PERIODE", row: totals },
-                      ...shown.map((row) => ({
+                      ...rows.map((row) => ({
                         id: String(row.tgl),
                         title: formatDMY(row.tgl),
                         row,
@@ -220,7 +221,7 @@ export default function LaporanLabaRugiPage() {
                       return (
                         <div
                           key={id}
-                          className={`rounded-xl border bg-white p-3 ${
+                          className={`rounded-xl border bg-white p-3 [contain-intrinsic-size:auto_162px] [content-visibility:auto] ${
                             id === "total" ? "border-blue-300" : "border-slate-200"
                           }`}
                         >
@@ -267,7 +268,7 @@ export default function LaporanLabaRugiPage() {
                   </div>
 
                   {/* PC: tabel */}
-                  <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white md:block">
+                  <div className="hidden rounded-2xl border border-slate-200 bg-white md:block">
                     <div className="flex items-center justify-between gap-3 border-b border-slate-200 p-3">
                       <h2 className="text-sm font-bold text-slate-800">
                         Rincian per Hari
@@ -281,7 +282,7 @@ export default function LaporanLabaRugiPage() {
                         ]}
                       />
                     </div>
-                    <div className="overflow-x-auto">
+                    <StickyTable>
                       <table className="w-full min-w-max border-collapse text-xs">
                         <thead className="bg-slate-100 text-slate-700">
                           {view === "lengkap" && (
@@ -315,7 +316,7 @@ export default function LaporanLabaRugiPage() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {shown.map((row) => (
+                          {rows.map((row) => (
                             <tr key={String(row.tgl)} className="hover:bg-blue-50/50">
                               <td className="sticky left-0 whitespace-nowrap border-r border-slate-200 bg-white px-3 py-2.5 font-semibold text-slate-800">
                                 {formatDMY(row.tgl)}
@@ -356,15 +357,12 @@ export default function LaporanLabaRugiPage() {
                           </tr>
                         </tfoot>
                       </table>
-                    </div>
+                    </StickyTable>
                   </div>
 
-                  <Pager
-                    page={page}
-                    totalPages={totalPages}
-                    onPage={setPage}
-                    info={`${rows.length} hari`}
-                  />
+                  <p className="pt-1 text-center text-xs text-slate-500">
+                    Semua {rows.length} hari sudah tampil
+                  </p>
                 </>
               )
             }

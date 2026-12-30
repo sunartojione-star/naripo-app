@@ -12,18 +12,23 @@ import {
   FiArrowLeft,
   FiX,
   FiRefreshCw,
-  FiAlertCircle,
   FiChevronDown,
   FiCheck,
-  FiDollarSign,
-  FiBox,
-  FiLayers,
 } from "react-icons/fi";
-import { ErrorBox, ListSkeleton, Notice, useGoBack } from "@/components/ReportParts";
+import {
+  ErrorBox,
+  ListSkeleton,
+  Notice,
+  SearchBox,
+  StatCard,
+  StickyPanel,
+  StickyTable,
+  useGoBack,
+} from "@/components/ReportParts";
 import { BarangAktif, isRecordActive, useBarangAktif } from "@/hooks/useBarangAktif";
 import { useReport } from "@/hooks/useReport";
 
-const BATCH_SIZE = 20;
+const BATCH_SIZE = 60;
 const PAGE_JUMP_STEP = 8;
 
 function formatRupiah(val: string | number | undefined | null): string {
@@ -111,9 +116,7 @@ export default function DetailBarangPage() {
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
   const [selectedItem, setSelectedItem] = useState<BarangAktif | null>(null);
 
-  // HP memakai gulir halaman, PC memakai gulir di dalam kotak tabel.
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
-  const tableBoxRef = useRef<HTMLDivElement | null>(null);
   const tableEndRef = useRef<HTMLTableRowElement | null>(null);
   const supplierBoxRef = useRef<HTMLDivElement | null>(null);
   const supplierOptionRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -408,19 +411,13 @@ export default function DetailBarangPage() {
     };
     // visibleCount ikut di deps: pengamat dipasang ulang tiap penambahan, jadi
     // tetap berlanjut walau penandanya tidak sempat keluar dari layar.
-    const page = new IntersectionObserver(more, { rootMargin: "300px" });
-    const table = new IntersectionObserver(more, {
-      root: tableBoxRef.current,
-      rootMargin: "300px",
-    });
-    if (loadMoreRef.current) page.observe(loadMoreRef.current);
-    if (tableEndRef.current) table.observe(tableEndRef.current);
-    return () => {
-      page.disconnect();
-      table.disconnect();
-    };
+    const observer = new IntersectionObserver(more, { rootMargin: "800px" });
+    if (loadMoreRef.current) observer.observe(loadMoreRef.current);
+    if (tableEndRef.current) observer.observe(tableEndRef.current);
+    return () => observer.disconnect();
   }, [hasMore, total, visibleCount]);
 
+  const listKey = `${query}|${selectedSupplier}|${filterMode}`;
   const summaryText = (text: string) =>
     complete ? text : busy ? "Menghitung..." : "-";
 
@@ -471,8 +468,8 @@ export default function DetailBarangPage() {
 
       <div className="w-full max-w-none bg-slate-50/70 px-2.5 sm:px-4 py-3 sm:py-5 min-h-screen pb-24 text-xs space-y-3">
         {/* Header Gradien Biru + Pencarian */}
-        <div className="overflow-hidden bg-white border border-slate-100 rounded-2xl shadow-md">
-          <div className="flex items-start justify-between gap-2 bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 px-3.5 py-3.5 text-white sm:items-center sm:px-5 sm:py-4">
+        <div className="rounded-t-2xl border border-b-0 border-slate-100 bg-white">
+          <div className="flex items-start justify-between gap-2 rounded-t-2xl bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 px-3.5 py-3.5 text-white sm:items-center sm:px-5 sm:py-4">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border border-white/20 bg-white/15 flex items-center justify-center shrink-0">
                 <FiPackage className="w-5 h-5 text-white" />
@@ -519,24 +516,10 @@ export default function DetailBarangPage() {
             </div>
           </div>
 
-          <div className="p-3 sm:p-4 space-y-2.5">
-            <div className="flex flex-col sm:flex-row gap-2">
-              {/* Pencarian Barang */}
-              <div className="relative flex-1">
-                <FiSearch className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="search"
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                  }}
-                  placeholder="Cari nama barang, barcode, atau supplier"
-                  className="w-full pl-9 pr-3 py-2 text-xs text-slate-800 bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-
+          <div className="space-y-2.5 p-3 pb-0 sm:p-4 sm:pb-0">
+            <div>
               {/* Combobox Pencarian Supplier (ketik + PgUp/PgDn/Panah) */}
-              <div ref={supplierBoxRef} className="relative sm:w-80">
+              <div ref={supplierBoxRef} className="relative">
                 <div className="relative flex items-center">
                   <FiSearch className="w-3.5 h-3.5 text-blue-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
@@ -688,67 +671,54 @@ export default function DetailBarangPage() {
                 </button>
               )}
             </div>
+
+            <div className="grid grid-cols-2 gap-2 sm:gap-3">
+              <StatCard
+                compact
+                label="Total Stok"
+                value={summaryText(
+                  stockSummary.totalQtyStok.toLocaleString("id-ID")
+                )}
+              />
+              <StatCard
+                compact
+                label="Barang Stok Habis"
+                value={summaryText(
+                  stockSummary.totalStokHabis.toLocaleString("id-ID")
+                )}
+                tone="rose"
+              />
+            </div>
           </div>
         </div>
 
-        {/* 4 Kartu KPI Ringkasan Stok & Nilai Rupiah */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
-          <div className="bg-white rounded-2xl border border-blue-100 p-3 shadow-xs flex items-center justify-between gap-2">
-            <div>
-              <div className="text-[11px] font-semibold text-slate-500">
-                Jumlah Barang
-              </div>
-              <div className="font-mono text-base sm:text-lg font-extrabold text-blue-700 mt-0.5">
-                {summaryText(stockSummary.totalBarang.toLocaleString("id-ID"))}
-              </div>
-            </div>
-            <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-              <FiBox className="w-4 h-4" />
-            </div>
+        {/* Jumlah, nilai, dan pencarian tetap terlihat saat digulir */}
+        <StickyPanel
+          resetKey={listKey}
+          className="rounded-b-2xl border border-t-0 border-slate-100 bg-white p-3 shadow-md sm:px-4"
+        >
+          <div className="grid grid-cols-[minmax(80px,1fr)_minmax(148px,1.6fr)] gap-2 sm:grid-cols-2 sm:gap-3">
+            <StatCard
+              compact
+              label="Jumlah Barang"
+              value={summaryText(
+                stockSummary.totalBarang.toLocaleString("id-ID")
+              )}
+              tone="blue"
+            />
+            <StatCard
+              compact
+              label="Nilai Stok (stok × HPP)"
+              value={summaryText(formatRupiah(stockSummary.totalNilaiHpp))}
+              tone="emerald"
+            />
           </div>
-
-          <div className="bg-white rounded-2xl border border-indigo-100 p-3 shadow-xs flex items-center justify-between gap-2">
-            <div>
-              <div className="text-[11px] font-semibold text-slate-500">
-                Total Stok
-              </div>
-              <div className="font-mono text-base sm:text-lg font-extrabold text-indigo-700 mt-0.5">
-                {summaryText(stockSummary.totalQtyStok.toLocaleString("id-ID"))}
-              </div>
-            </div>
-            <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-              <FiLayers className="w-4 h-4" />
-            </div>
-          </div>
-
-          <div className="col-span-2 lg:col-span-1 bg-emerald-50/80 rounded-2xl border border-emerald-200 p-3 shadow-xs flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="text-[11px] font-bold text-emerald-700">
-                Nilai Stok (stok × HPP)
-              </div>
-              <div className="font-mono text-base sm:text-lg font-extrabold text-emerald-700 mt-0.5 truncate">
-                {summaryText(formatRupiah(stockSummary.totalNilaiHpp))}
-              </div>
-            </div>
-            <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-              <FiDollarSign className="w-4 h-4" />
-            </div>
-          </div>
-
-          <div className="col-span-2 lg:col-span-1 bg-white rounded-2xl border border-rose-100 p-3 shadow-xs flex items-center justify-between gap-2">
-            <div>
-              <div className="text-[11px] font-semibold text-slate-500">
-                Barang Stok Habis
-              </div>
-              <div className="font-mono text-base sm:text-lg font-extrabold text-rose-600 mt-0.5">
-                {summaryText(stockSummary.totalStokHabis.toLocaleString("id-ID"))}
-              </div>
-            </div>
-            <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
-              <FiAlertCircle className="w-4 h-4" />
-            </div>
-          </div>
-        </div>
+          <SearchBox
+            value={search}
+            onChange={setSearch}
+            placeholder="Cari nama barang, barcode, atau supplier"
+          />
+        </StickyPanel>
 
         {error && items.length > 0 && (
           <Notice onRetry={reload}>{error}</Notice>
@@ -772,10 +742,10 @@ export default function DetailBarangPage() {
         ) : (
           <>
             {/* Tampilan Tabel untuk PC / Tablet dengan Header Sticky */}
-            <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div ref={tableBoxRef} className="overflow-auto max-h-[70vh]">
+            <div className="hidden md:block bg-white rounded-2xl border border-slate-200 shadow-sm">
+              <StickyTable resetKey={listKey}>
                 <table className="w-full text-left border-collapse text-xs">
-                  <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700 shadow-xs">
+                  <thead className="bg-slate-100 text-slate-700">
                     <tr className="border-b border-slate-300 font-bold">
                       <th className="p-2.5 w-12 text-center bg-slate-100">
                         Foto
@@ -925,7 +895,7 @@ export default function DetailBarangPage() {
                     )}
                   </tbody>
                 </table>
-              </div>
+              </StickyTable>
             </div>
 
             {/* Tampilan Kartu Ringkas untuk HP */}
@@ -945,7 +915,7 @@ export default function DetailBarangPage() {
                     key={`${item.kd_br || item.nama}-m-${idx}`}
                     type="button"
                     onClick={() => setSelectedItem(item)}
-                    className="w-full text-left bg-white rounded-xl border border-slate-200 p-3 shadow-xs flex items-start gap-3 active:scale-[0.99] transition"
+                    className="w-full text-left bg-white rounded-xl border border-slate-200 p-3 shadow-xs flex items-start gap-3 active:scale-[0.99] transition [contain-intrinsic-size:auto_128px] [content-visibility:auto]"
                   >
                     {imgUrl ? (
                       <img

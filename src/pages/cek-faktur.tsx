@@ -5,11 +5,16 @@ import Link from "next/link";
 import Head from "next/head";
 import { useRouter } from "next/router";
 import Layout from "@/components/Layout";
+import {
+  Notice,
+  StatCard,
+  StickyPanel,
+  StickyTable,
+} from "@/components/ReportParts";
 import { detectBranchBrand } from "@/components/Layout/Header";
 import {
   FiArrowLeft,
   FiCalendar,
-  FiDollarSign,
   FiFileText,
   FiFilter,
   FiSearch,
@@ -17,9 +22,6 @@ import {
   FiPrinter,
   FiRefreshCw,
   FiAlertCircle,
-  FiChevronLeft,
-  FiChevronRight,
-  FiCreditCard,
 } from "react-icons/fi";
 
 interface FakturItem {
@@ -58,7 +60,8 @@ interface DetailBarangFaktur {
 
 interface SummaryFaktur {
   total_faktur: number;
-  total_jual: number;
+  /** null = tidak dikirim server, dihitung dari daftar */
+  total_jual: number | null;
   saldo_akhir: number;
 }
 
@@ -110,6 +113,8 @@ const getJenisBadgeClass = (jenisRaw?: string | null): string => {
   return "bg-slate-100 text-slate-700 border-slate-200";
 };
 
+const FAKTUR_PER_LOAD = 50;
+
 export default function CekFakturPage() {
   const router = useRouter();
   const rawApiUrl =
@@ -143,8 +148,11 @@ export default function CekFakturPage() {
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
 
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [lastPage, setLastPage] = useState<number>(1);
+  const [nextPage, setNextPage] = useState<number | null>(null);
+  const [loadingMore, setLoadingMore] = useState<boolean>(false);
+  const [moreError, setMoreError] = useState<string>("");
+  const listSeq = useRef(0);
+  const listEndRef = useRef<HTMLDivElement>(null);
   const [totalFaktur, setTotalFaktur] = useState<number>(0);
 
   const [selectedFaktur, setSelectedFaktur] = useState<FakturItem | null>(null);
@@ -187,7 +195,6 @@ export default function CekFakturPage() {
 
   const applyPreset = (nextPreset: PresetRange) => {
     setPreset(nextPreset);
-    setCurrentPage(1);
     const now = new Date();
     const todayStr = toInputDate(now);
 
@@ -209,16 +216,22 @@ export default function CekFakturPage() {
     }
   };
 
+  // page 1 = daftar baru; page berikutnya disambung ke bawah daftar.
   const fetchFaktur = useCallback(
-    async (pageToLoad = 1) => {
+    async (page = 1) => {
       if (!token) return;
-      setLoading(true);
+      const first = page === 1;
+      // Jawaban dari filter sebelumnya diabaikan.
+      const seq = first ? ++listSeq.current : listSeq.current;
+      if (first) setLoading(true);
+      setLoadingMore(!first);
       setErrorMsg("");
+      setMoreError("");
 
       try {
         const params = new URLSearchParams();
-        params.set("page", String(pageToLoad));
-        params.set("per_page", "20");
+        params.set("page", String(page));
+        params.set("per_page", String(FAKTUR_PER_LOAD));
 
         if (preset !== "all") {
           if (startDate) params.set("tgl_mulai", startDate);
@@ -235,6 +248,7 @@ export default function CekFakturPage() {
         });
 
         const json = await res.json().catch(() => ({}));
+        if (seq !== listSeq.current) return;
         if (!res.ok) {
           throw new Error(
             json?.message || `Gagal memuat faktur (HTTP ${res.status})`
@@ -247,47 +261,85 @@ export default function CekFakturPage() {
           ? json
           : [];
 
-        setFakturList(rows);
-        setCurrentPage(Number(json?.current_page ?? pageToLoad));
-        setLastPage(Number(json?.last_page ?? 1));
-        setTotalFaktur(Number(json?.total ?? rows.length));
+        setNextPage(
+          rows.length > 0 && page < Number(json?.last_page ?? 1)
+            ? page + 1
+            : null
+        );
 
-        if (json?.summary) {
-          const hasSummaryTotalJual =
-            json.summary.total_jual !== undefined &&
-            json.summary.total_jual !== null;
-          const sumTotalJual = rows.reduce(
-            (acc, row) => acc + Number(row.total_jual ?? 0),
-            0
-          );
-          setSummary({
-            total_faktur: Number(json.summary.total_faktur ?? rows.length),
-            total_jual: hasSummaryTotalJual
-              ? Number(json.summary.total_jual)
-              : sumTotalJual,
-            saldo_akhir: Number(json.summary.saldo_akhir ?? 0),
+        if (!first) {
+          // Faktur baru bisa menggeser halaman, jadi yang sudah ada dilewati.
+          setFakturList((prev) => {
+            const seen = new Set(prev.map((row) => String(row.no_jual)));
+            return [
+              ...prev,
+              ...rows.filter((row) => !seen.has(String(row.no_jual))),
+            ];
           });
-        } else {
-          setSummary(null);
+          return;
         }
+
+        setFakturList(rows);
+        setTotalFaktur(Number(json?.total ?? rows.length));
+        setSummary(
+          json?.summary
+            ? {
+                total_faktur: Number(
+                  json.summary.total_faktur ?? json?.total ?? rows.length
+                ),
+                total_jual:
+                  json.summary.total_jual === undefined ||
+                  json.summary.total_jual === null
+                    ? null
+                    : Number(json.summary.total_jual),
+                saldo_akhir: Number(json.summary.saldo_akhir ?? 0),
+              }
+            : null
+        );
       } catch (err: unknown) {
+        if (seq !== listSeq.current) return;
         const msg =
           err instanceof Error ? err.message : "Terjadi kesalahan memuat data.";
+        if (!first) {
+          setMoreError(msg);
+          return;
+        }
         setErrorMsg(msg);
         setFakturList([]);
+        setTotalFaktur(0);
         setSummary(null);
+        setNextPage(null);
       } finally {
-        setLoading(false);
+        if (seq === listSeq.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
     [apiUrl, token, preset, startDate, endDate, jenisJual, appliedSearch]
   );
 
   useEffect(() => {
-    if (isMounted && token) {
-      fetchFaktur(currentPage);
-    }
-  }, [isMounted, token, currentPage, fetchFaktur]);
+    if (isMounted && token) fetchFaktur();
+  }, [isMounted, token, fetchFaktur]);
+
+  // Sambungan daftar diambil sebelum pengguna sampai di ujung bawah.
+  const canLoadMore =
+    nextPage !== null && !loading && !loadingMore && !moreError;
+  useEffect(() => {
+    const end = listEndRef.current;
+    if (!canLoadMore || nextPage === null || !end) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        fetchFaktur(nextPage);
+      },
+      { rootMargin: "1000px" }
+    );
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, [canLoadMore, nextPage, fetchFaktur]);
 
   const fetchDetailBarang = useCallback(
     async (noJual: string | number) => {
@@ -357,7 +409,6 @@ export default function CekFakturPage() {
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     searchInputRef.current?.blur();
-    setCurrentPage(1);
     setAppliedSearch(searchNoJual.trim());
   };
 
@@ -527,9 +578,9 @@ export default function CekFakturPage() {
   };
 
   const displayTotalFaktur = summary ? summary.total_faktur : totalFaktur;
-  const displayTotalJual = summary
-    ? summary.total_jual
-    : fakturList.reduce((acc, row) => acc + Number(row.total_jual ?? 0), 0);
+  const displayTotalJual =
+    summary?.total_jual ??
+    fakturList.reduce((acc, row) => acc + Number(row.total_jual ?? 0), 0);
   const displaySaldoAkhir = summary
     ? summary.saldo_akhir
     : fakturList.length > 0
@@ -576,7 +627,7 @@ export default function CekFakturPage() {
       <div className="min-h-screen bg-slate-50/70 px-2.5 pt-2.5 pb-24 sm:px-4 sm:py-6">
         <div className="w-full max-w-none space-y-3 sm:space-y-4">
           {/* Header & Filter Card */}
-          <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-md">
+          <div className="overflow-hidden rounded-t-2xl border border-b-0 border-slate-100 bg-white">
             <div className="flex items-start justify-between gap-2 bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 px-3.5 py-3.5 text-white sm:items-center sm:p-5">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/15 sm:h-10 sm:w-10">
@@ -602,7 +653,7 @@ export default function CekFakturPage() {
               </button>
             </div>
 
-            <div className="p-3 sm:p-5 space-y-3">
+            <div className="space-y-3 p-3 pb-0 sm:p-5 sm:pb-0">
               {/* Baris Preset & Muat Ulang */}
               <div className="flex flex-wrap items-center gap-2">
                 <span className="hidden sm:inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 mr-1">
@@ -634,7 +685,7 @@ export default function CekFakturPage() {
 
                 <button
                   type="button"
-                  onClick={() => fetchFaktur(currentPage)}
+                  onClick={() => fetchFaktur()}
                   disabled={loading}
                   className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition active:scale-95 disabled:opacity-50"
                 >
@@ -661,7 +712,6 @@ export default function CekFakturPage() {
                         type="date"
                         value={startDate}
                         onChange={(e) => {
-                          setCurrentPage(1);
                           setStartDate(e.target.value);
                         }}
                         className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
@@ -683,7 +733,6 @@ export default function CekFakturPage() {
                         type="date"
                         value={endDate}
                         onChange={(e) => {
-                          setCurrentPage(1);
                           setEndDate(e.target.value);
                         }}
                         className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
@@ -698,7 +747,6 @@ export default function CekFakturPage() {
                 <select
                   value={jenisJual}
                   onChange={(e) => {
-                    setCurrentPage(1);
                     setJenisJual(e.target.value);
                   }}
                   className="sm:w-48 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs sm:text-sm font-semibold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -707,91 +755,81 @@ export default function CekFakturPage() {
                   <option value="Kredit">Kredit</option>
                   <option value="Tunai">Tunai</option>
                 </select>
+              </div>
+            </div>
+          </div>
 
-                <form
-                  onSubmit={handleSearchSubmit}
-                  className="flex-1 flex items-center gap-2"
-                >
-                  <div className="relative flex-1">
-                    <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                    <input
-                      ref={searchInputRef}
-                      type="search"
-                      enterKeyHint="search"
-                      value={searchNoJual}
-                      onChange={(e) => setSearchNoJual(e.target.value)}
-                      placeholder="Cari No. Faktur..."
-                      className="w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-8 py-2 text-xs sm:text-sm text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                    {searchNoJual && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSearchNoJual("");
-                          setAppliedSearch("");
-                          setCurrentPage(1);
-                        }}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                      >
-                        <FiX className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
+          {/* Total dan pencarian tetap terlihat saat digulir */}
+          <StickyPanel
+            resetKey={[preset, startDate, endDate, jenisJual, appliedSearch].join("|")}
+            className="rounded-b-2xl border border-t-0 border-slate-100 bg-white p-3 shadow-md sm:px-5"
+          >
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+              <div className="hidden sm:block">
+                <StatCard
+                  compact
+                  label="Total Faktur"
+                  value={displayTotalFaktur.toLocaleString("id-ID")}
+                  tone="blue"
+                />
+              </div>
+              <StatCard
+                compact
+                label={
+                  <>
+                    Total Jual
+                    <span className="sm:hidden">
+                      {" "}
+                      ({displayTotalFaktur.toLocaleString("id-ID")} faktur)
+                    </span>
+                  </>
+                }
+                value={formatRupiah(displayTotalJual)}
+                tone="emerald"
+              />
+              <StatCard
+                compact
+                label="Saldo Akhir"
+                value={formatRupiah(displaySaldoAkhir)}
+                tone="blue"
+              />
+            </div>
+            <form
+              onSubmit={handleSearchSubmit}
+              className="flex items-center gap-2"
+            >
+              <div className="relative flex-1">
+                <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  enterKeyHint="search"
+                  value={searchNoJual}
+                  onChange={(e) => setSearchNoJual(e.target.value)}
+                  placeholder="Cari No. Faktur..."
+                  className="w-full rounded-xl border border-slate-300 bg-slate-50 pl-9 pr-8 py-2 text-xs sm:text-sm text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                {searchNoJual && (
                   <button
-                    type="submit"
-                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold shadow-xs transition active:scale-95"
+                    type="button"
+                    onClick={() => {
+                      setSearchNoJual("");
+                      setAppliedSearch("");
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                   >
-                    Cari
+                    <FiX className="w-4 h-4" />
                   </button>
-                </form>
+                )}
               </div>
-            </div>
-          </div>
-
-          {/* 3 Kartu KPI */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
-            <div className="flex items-center justify-between rounded-2xl border border-blue-100 bg-white px-4 py-3 shadow-xs">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                  Total Faktur
-                </p>
-                <p className="font-mono text-lg font-extrabold text-blue-700 mt-0.5">
-                  {displayTotalFaktur}
-                </p>
-              </div>
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-600">
-                <FiFileText className="h-5 w-5" />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between rounded-2xl border border-emerald-100 bg-white px-4 py-3 shadow-xs">
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                  Total Jual
-                </p>
-                <p className="font-mono text-base sm:text-lg font-extrabold text-emerald-600 mt-0.5 truncate">
-                  {formatRupiah(displayTotalJual)}
-                </p>
-              </div>
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
-                <FiDollarSign className="h-5 w-5" />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between rounded-2xl border border-indigo-100 bg-white px-4 py-3 shadow-xs">
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                  Saldo Akhir
-                </p>
-                <p className="font-mono text-base sm:text-lg font-extrabold text-indigo-700 mt-0.5 truncate">
-                  {formatRupiah(displaySaldoAkhir)}
-                </p>
-              </div>
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-                <FiCreditCard className="h-5 w-5" />
-              </div>
-            </div>
-          </div>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold shadow-xs transition active:scale-95"
+              >
+                Cari
+              </button>
+            </form>
+          </StickyPanel>
 
           {/* Error Banner */}
           {errorMsg && (
@@ -809,7 +847,7 @@ export default function CekFakturPage() {
                 Memuat data faktur...
               </p>
             </div>
-          ) : fakturList.length === 0 ? (
+          ) : errorMsg ? null : fakturList.length === 0 ? (
             <div className="rounded-2xl border border-slate-100 bg-white p-8 text-center text-xs sm:text-sm text-slate-500 shadow-sm">
               Tidak ada faktur ditemukan untuk filter yang dipilih.
             </div>
@@ -822,7 +860,7 @@ export default function CekFakturPage() {
                     key={String(item.no_jual)}
                     type="button"
                     onClick={() => handleOpenDetail(item)}
-                    className="w-full text-left bg-white hover:bg-blue-50/40 rounded-2xl border border-slate-200 p-3.5 shadow-xs transition active:scale-[0.99]"
+                    className="w-full text-left bg-white hover:bg-blue-50/40 rounded-2xl border border-slate-200 p-3.5 shadow-xs transition active:scale-[0.99] [contain-intrinsic-size:auto_112px] [content-visibility:auto]"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -860,8 +898,8 @@ export default function CekFakturPage() {
               </div>
 
               {/* Tampilan PC: Tabel Rapi Full Width */}
-              <div className="hidden md:block overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                <div className="overflow-x-auto">
+              <div className="hidden md:block rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <StickyTable>
                   <table className="w-full border-collapse text-xs sm:text-sm">
                     <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
                       <tr>
@@ -923,33 +961,26 @@ export default function CekFakturPage() {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </StickyTable>
               </div>
             </>
           )}
 
-          {/* Pagination */}
-          {lastPage > 1 && (
-            <div className="flex items-center justify-between bg-white rounded-2xl border border-slate-200 px-4 py-2.5 text-xs shadow-xs">
-              <button
-                type="button"
-                disabled={currentPage <= 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold disabled:opacity-40"
-              >
-                <FiChevronLeft /> Sebelumnya
-              </button>
-              <span className="text-slate-600 font-semibold">
-                Halaman {currentPage} / {lastPage}
-              </span>
-              <button
-                type="button"
-                disabled={currentPage >= lastPage}
-                onClick={() => setCurrentPage((p) => Math.min(lastPage, p + 1))}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold disabled:opacity-40"
-              >
-                Berikutnya <FiChevronRight />
-              </button>
+          {/* Sambungan daftar */}
+          {!loading && fakturList.length > 0 && (
+            <div
+              ref={listEndRef}
+              className="pt-1 text-center text-xs text-slate-500"
+            >
+              {moreError ? (
+                <Notice onRetry={() => nextPage && fetchFaktur(nextPage)}>
+                  Sisa faktur gagal dimuat. {moreError}
+                </Notice>
+              ) : nextPage !== null ? (
+                "Memuat faktur berikutnya..."
+              ) : (
+                `Semua ${fakturList.length.toLocaleString("id-ID")} faktur sudah tampil`
+              )}
             </div>
           )}
         </div>

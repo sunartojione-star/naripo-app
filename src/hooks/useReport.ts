@@ -97,6 +97,8 @@ export function useReport<T = any[]>(
     parse?: (json: any) => T;
     /** Pengambil data khusus; `path` lalu hanya menjadi penanda datanya */
     load?: (signal: AbortSignal) => Promise<T>;
+    /** Perbarui sendiri tiap sekian milidetik selama halaman terlihat */
+    refreshMs?: number;
   } = {}
 ) {
   const router = useRouter();
@@ -109,6 +111,9 @@ export function useReport<T = any[]>(
   loadRef.current = options.load;
   const runId = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const loadingRef = useRef(false);
+  const changeCount = useRef(0);
+  const refreshMs = options.refreshMs || 0;
 
   const [state, setState] = useState<ReportState>({
     path: "",
@@ -118,8 +123,19 @@ export function useReport<T = any[]>(
     error: null,
   });
 
+  const fetchData = useCallback(
+    async (signal: AbortSignal): Promise<T> =>
+      loadRef.current
+        ? loadRef.current(signal)
+        : ((parseRef.current || pickRows)(
+            await requestJson(path as string, { method, signal })
+          ) as T),
+    [path, method]
+  );
+
   const reload = useCallback(async () => {
     if (!path) return;
+    loadingRef.current = true;
     const id = ++runId.current;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -137,11 +153,7 @@ export function useReport<T = any[]>(
     });
 
     try {
-      const data = loadRef.current
-        ? await loadRef.current(controller.signal)
-        : (parseRef.current || pickRows)(
-            await requestJson(path, { method, signal: controller.signal })
-          );
+      const data = await fetchData(controller.signal);
       if (id !== runId.current) return;
       const at = Date.now();
       const store = cacheFor(token);
@@ -162,8 +174,10 @@ export function useReport<T = any[]>(
         busy: false,
         error: err?.message || "Data gagal dimuat.",
       }));
+    } finally {
+      if (id === runId.current) loadingRef.current = false;
     }
-  }, [path, method]);
+  }, [path, method, fetchData]);
 
   useEffect(() => {
     void reload();
@@ -173,9 +187,67 @@ export function useReport<T = any[]>(
     };
   }, [reload]);
 
+  // Pembaruan diam-diam: tanpa tanda memuat, dan gagalnya tidak mengganggu.
+  useEffect(() => {
+    if (!path || !refreshMs) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let running = false;
+
+    const refresh = async () => {
+      clearTimeout(timer);
+      if (running || controller.signal.aborted) return;
+      if (document.hidden) return; // dilanjutkan saat halaman terlihat lagi
+      let wait = refreshMs;
+      if (!loadingRef.current) {
+        running = true;
+        const id = runId.current;
+        const changes = changeCount.current;
+        try {
+          const data = await fetchData(controller.signal);
+          // Abaikan bila sementara itu dimuat ulang atau baru saja disimpan
+          if (id === runId.current && changes === changeCount.current) {
+            const at = Date.now();
+            setState((prev) => {
+              if (prev.path !== path) return prev;
+              const same = JSON.stringify(prev.data) === JSON.stringify(data);
+              const next = same ? prev.data : data;
+              cacheFor(getToken()).set(`${method} ${path}`, { data: next, at });
+              return { ...prev, data: next, at, error: null };
+            });
+          }
+        } catch (err: any) {
+          if (controller.signal.aborted) return;
+          if (err?.status === 401) {
+            routerRef.current.replace("/login");
+            return;
+          }
+          wait = refreshMs * 3; // server sedang terganggu, jangan dibebani
+        } finally {
+          running = false;
+        }
+      }
+      if (!controller.signal.aborted) timer = setTimeout(refresh, wait);
+    };
+    const onShow = () => {
+      if (!document.hidden) void refresh();
+    };
+
+    timer = setTimeout(refresh, refreshMs);
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("focus", onShow);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("focus", onShow);
+    };
+  }, [path, method, refreshMs, fetchData]);
+
   /** Ubah data di layar setelah berhasil disimpan ke server. */
   const mutate = useCallback(
     (change: (data: T) => T) => {
+      changeCount.current++;
       setState((prev) => {
         if (prev.data === null) return prev;
         const data = change(prev.data);

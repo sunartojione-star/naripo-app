@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, useMemo } from "react";
+import { useDeferredValue, useEffect, useRef, useState, useMemo } from "react";
 import { useRouter } from "next/router";
 import Head from "next/head";
 import Layout from "@/components/Layout";
+import { SearchBox, StatCard, StickyPanel } from "@/components/ReportParts";
 import { fetchRetry, loadErrorMessage } from "@/utils/fetchRetry";
 import { usePoTotals } from "@/hooks/usePoTotals";
 import { readPoLine, sumPoLines } from "@/utils/orderTotal";
@@ -15,8 +16,6 @@ import {
   FiClock,
   FiFilter,
   FiRotateCcw,
-  FiChevronLeft,
-  FiChevronRight,
   FiPrinter,
   FiEye,
   FiX,
@@ -125,9 +124,8 @@ export default function LaporanPOPage() {
   );
   const [selectedStatus, setSelectedStatus] = useState<string>("ALL");
 
-  // --- STATE PAGINATION ---
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [itemsPerPage, setItemsPerPage] = useState<number>(10);
+  const [search, setSearch] = useState<string>("");
+  const query = useDeferredValue(search.trim().toLowerCase());
 
   useEffect(() => {
     const token =
@@ -159,11 +157,6 @@ export default function LaporanPOPage() {
     setAuthChecked(true);
     fetchLaporan();
   }, [router]);
-
-  // Reset ke halaman 1 setiap kali filter berubah
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [startDate, endDate, selectedStatus, itemsPerPage]);
 
   const fetchLaporan = async () => {
     setLoading(true);
@@ -312,19 +305,35 @@ export default function LaporanPOPage() {
     fetchPoDetails
   );
 
-  // --- LOGIKA PAGINATION ---
-  const totalPages = Math.ceil(filteredReports.length / itemsPerPage) || 1;
-
-  const paginatedReports = useMemo(() => {
-    const startIndex = (currentPage - 1) * itemsPerPage;
-    return filteredReports.slice(startIndex, startIndex + itemsPerPage);
-  }, [filteredReports, currentPage, itemsPerPage]);
+  // Pencarian dipisah dari filter supaya perhitungan total PO tidak terulang
+  const shownReports = useMemo(
+    () =>
+      query
+        ? filteredReports.filter((item) =>
+            [
+              item.no_tran || item.kd_tran || item.id,
+              item.ket || item.tgl_kirim,
+              item.nama_admin ||
+                item.NAMA_ADMIN ||
+                item.nama_adm ||
+                item.NAMA_ADM ||
+                item.pemesan ||
+                item.user ||
+                item.kpb,
+            ].some((v) => String(v ?? "").toLowerCase().includes(query))
+          )
+        : filteredReports,
+    [filteredReports, query]
+  );
+  const ready = !loading && !error;
+  const totalShown = shownReports.reduce((sum, po) => sum + totalOf(po), 0);
+  const counting = shownReports.some(isChecking);
 
   const handleResetFilter = () => {
     setStartDate("");
     setEndDate("");
     setSelectedStatus("ALL");
-    setCurrentPage(1);
+    setSearch("");
   };
 
   // Helper Warna Status Badge (Disamakan dengan warna tombol di VB)
@@ -519,10 +528,10 @@ export default function LaporanPOPage() {
         <title>Laporan PO Note - Naripo</title>
       </Head>
 
-      <div className="min-h-screen bg-slate-50/70 py-2.5 sm:py-6 px-2.5 sm:px-4">
+      <div className="min-h-screen bg-slate-50/70 px-2.5 pb-20 pt-2.5 sm:px-4 sm:py-6">
         <div className="w-full max-w-none space-y-3 sm:space-y-4">
           {/* Header & Panel Filter Terpadu */}
-          <div className="bg-white rounded-2xl shadow-md border border-slate-100 overflow-hidden">
+          <div className="overflow-hidden rounded-t-2xl border border-b-0 border-slate-100 bg-white">
             <div className="bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-800 text-white px-4 py-3.5 sm:p-5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
@@ -552,15 +561,10 @@ export default function LaporanPOPage() {
             </div>
 
             {/* Filter Tanggal & Status Ringkas */}
-            <div className="p-3.5 sm:p-5 space-y-3">
-              <div className="flex items-center justify-between text-xs font-bold text-slate-700">
-                <span className="flex items-center gap-1.5">
-                  <FiFilter className="text-blue-600 w-3.5 h-3.5" />
-                  Filter Laporan
-                </span>
-                <span className="text-[11px] font-medium text-slate-400">
-                  {filteredReports.length} transaksi
-                </span>
+            <div className="space-y-3 p-3 pb-0 sm:p-5 sm:pb-0">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                <FiFilter className="text-blue-600 w-3.5 h-3.5" />
+                Filter Laporan
               </div>
 
               {/* Tanggal Mulai & Selesai berdampingan (DD/MM/YYYY) */}
@@ -638,6 +642,31 @@ export default function LaporanPOPage() {
             </div>
           </div>
 
+          {/* Total dan pencarian tetap terlihat saat digulir */}
+          <StickyPanel
+            resetKey={`${query}|${startDate}|${endDate}|${selectedStatus}`}
+            className="rounded-b-2xl border border-t-0 border-slate-100 bg-white p-3 shadow-md sm:px-5 sm:py-4"
+          >
+            <div className="grid grid-cols-[minmax(148px,1.6fr)_minmax(64px,1fr)] gap-2 sm:grid-cols-2 sm:gap-3">
+              <StatCard
+                compact
+                label={`Total PO${counting ? " (menghitung...)" : query ? " (hasil cari)" : ""}`}
+                value={ready ? `Rp ${totalShown.toLocaleString("id-ID")}` : "-"}
+                tone="blue"
+              />
+              <StatCard
+                compact
+                label="Jumlah PO"
+                value={ready ? shownReports.length.toLocaleString("id-ID") : "-"}
+              />
+            </div>
+            <SearchBox
+              value={search}
+              onChange={setSearch}
+              placeholder="Cari no. transaksi, keterangan, atau admin"
+            />
+          </StickyPanel>
+
           {/* Content List */}
           {loading ? (
             <div className="bg-white rounded-2xl p-8 text-center shadow-sm border border-slate-100">
@@ -656,10 +685,12 @@ export default function LaporanPOPage() {
                 Coba Lagi
               </button>
             </div>
-          ) : filteredReports.length === 0 ? (
+          ) : shownReports.length === 0 ? (
             <div className="bg-white rounded-2xl p-8 text-center shadow-sm border border-slate-100">
               <p className="text-gray-500 text-xs sm:text-sm mb-3">
-                Tidak ada data PO Note pada rentang tanggal ini.
+                {query
+                  ? `"${search}" tidak ditemukan pada pilihan ini.`
+                  : "Tidak ada data PO Note pada rentang tanggal ini."}
               </p>
               <button
                 onClick={handleResetFilter}
@@ -671,7 +702,7 @@ export default function LaporanPOPage() {
           ) : (
             <>
               <div className="space-y-2.5 sm:space-y-3">
-                {paginatedReports.map((item: any, idx: number) => {
+                {shownReports.map((item: any, idx: number) => {
                   const totalPo = totalOf(item);
                   const noTran = item.no_tran || item.kd_tran || item.id;
                   const isPrinting = printingId === noTran;
@@ -681,7 +712,7 @@ export default function LaporanPOPage() {
                     <div
                       key={noTran || idx}
                       onClick={() => handleOpenDetailModal(item)}
-                      className="bg-white rounded-2xl p-3.5 sm:p-4 shadow-sm border border-slate-100 hover:border-blue-300 hover:shadow-md transition cursor-pointer active:scale-[0.99] group"
+                      className="bg-white rounded-2xl p-3.5 sm:p-4 shadow-sm border border-slate-100 hover:border-blue-300 hover:shadow-md transition cursor-pointer active:scale-[0.99] group [contain-intrinsic-size:auto_178px] [content-visibility:auto] sm:[contain-intrinsic-size:auto_156px]"
                       title="Klik kartu untuk melihat rincian barang"
                     >
                       {/* Header Transaksi + Status & Print */}
@@ -803,57 +834,9 @@ export default function LaporanPOPage() {
                 })}
               </div>
 
-              {/* Panel Pagination */}
-              <div className="bg-white rounded-2xl p-3 sm:p-4 shadow-sm border border-slate-100 flex flex-col sm:flex-row justify-between items-center gap-3">
-                <div className="flex items-center gap-2 text-xs sm:text-sm text-slate-600">
-                  <span>Tampilkan:</span>
-                  <select
-                    value={itemsPerPage}
-                    onChange={(e) => setItemsPerPage(Number(e.target.value))}
-                    className="border border-slate-300 rounded-lg px-2 py-1 text-xs sm:text-sm bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  >
-                    <option value={5}>5</option>
-                    <option value={10}>10</option>
-                    <option value={20}>20</option>
-                    <option value={50}>50</option>
-                  </select>
-                  <span>
-                    dari <strong>{filteredReports.length}</strong> data
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCurrentPage((prev) => Math.max(prev - 1, 1))
-                    }
-                    disabled={currentPage === 1}
-                    className="p-1.5 sm:p-2 border rounded-lg text-slate-600 hover:bg-gray-100 disabled:opacity-40 disabled:hover:bg-white transition"
-                    title="Sebelumnya"
-                  >
-                    <FiChevronLeft className="w-4 h-4" />
-                  </button>
-
-                  <div className="flex items-center px-2">
-                    <span className="text-xs sm:text-sm font-semibold text-slate-700">
-                      Halaman {currentPage} dari {totalPages}
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCurrentPage((prev) => Math.min(prev + 1, totalPages))
-                    }
-                    disabled={currentPage === totalPages}
-                    className="p-1.5 sm:p-2 border rounded-lg text-slate-600 hover:bg-gray-100 disabled:opacity-40 disabled:hover:bg-white transition"
-                    title="Selanjutnya"
-                  >
-                    <FiChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
+              <p className="pt-1 text-center text-xs text-slate-500">
+                Semua {shownReports.length} PO sudah tampil
+              </p>
             </>
           )}
         </div>

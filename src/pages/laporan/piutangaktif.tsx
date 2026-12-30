@@ -8,13 +8,14 @@ import {
   DateRangeBar,
   EmptyBox,
   Notice,
-  Pager,
   ReportBody,
   ReportHeader,
   SearchBox,
   StatCard,
+  StickyPanel,
 } from "@/components/ReportParts";
 import { useReport, useStaffAccess } from "@/hooks/useReport";
+import { CustomerMaster, loadCustomers } from "@/hooks/useCustomerNames";
 import {
   DateRange,
   formatAmount,
@@ -24,11 +25,11 @@ import {
   toNumber,
 } from "@/utils/reportFormat";
 
-const PER_PAGE = 50;
 type Filter = "semua" | "hutang" | "lunas";
 type Sort = "nama" | "besar";
 
-const codeOf = (row: any) => String(row?.kd_cus ?? row?.KD_CUS ?? "").trim();
+const codeOf = (row: any) =>
+  String(row?.kd_cus ?? row?.KD_CUS ?? "").trim().toUpperCase();
 const hasDebt = (row: any) => toNumber(row.saldo_piutang) > 0;
 
 const parseSaldo = (json: any): number | null => {
@@ -230,41 +231,45 @@ function CustomerHistory({
 export default function PiutangAktifPage() {
   const allowed = useStaffAccess();
   const debts = useReport(allowed ? "/lap-piutang" : null);
-  // Hanya pelengkap (pelanggan tanpa hutang); daftar hutang tidak menunggunya.
-  const users = useReport(allowed ? "/users" : null);
+  // Daftar pelanggan resmi; akun login sengaja tidak dipakai.
+
+  const master = useReport<CustomerMaster>(allowed ? "/customers" : null, {
+    load: loadCustomers,
+  });
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("semua");
   const [sort, setSort] = useState<Sort>("nama");
-  const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<any | null>(null);
   const query = useDeferredValue(search.trim().toLowerCase());
 
   const customers = useMemo(() => {
     if (!debts.data) return [];
+    const official = master.data || {};
+    const hasMaster = Object.keys(official).length > 0;
     const seen = new Set<string>();
     const merged: any[] = [];
-    const add = (code: string, nama: string, row: any) => {
-      if (!code || !nama || seen.has(code)) return;
-      seen.add(code);
-      merged.push(row);
-    };
     for (const row of debts.data) {
-      add(codeOf(row), String(row?.nama ?? row?.NAMA ?? "").trim(), row);
-    }
-    for (const row of users.data || []) {
-      const nama = String(row?.name ?? row?.nama ?? row?.NAMA ?? "").trim();
-      add(codeOf(row), nama, {
-        kd_cus: codeOf(row),
-        nama,
-        saldo_piutang: 0,
-        tgl_akhir: "",
-        status_2: "Lunas",
-        alamat: String(row?.alamat ?? row?.email ?? row?.username ?? "").trim(),
+      const code = codeOf(row);
+      if (code && seen.has(code)) continue;
+      if (code) seen.add(code);
+      // Hutang tanpa nama / tanpa data pelanggan tetap ikut supaya total lengkap
+      merged.push({
+        ...row,
+        nama:
+          official[code]?.nama ||
+          String(row?.nama ?? row?.NAMA ?? "").trim() ||
+          "Tanpa nama",
+        alamat: official[code]?.alamat || row?.alamat,
+        unregistered: hasMaster && !official[code],
       });
     }
+    for (const [code, customer] of Object.entries(official)) {
+      if (seen.has(code)) continue;
+      merged.push({ ...customer, kd_cus: code, saldo_piutang: 0, unlisted: true });
+    }
     return merged;
-  }, [debts.data, users.data]);
+  }, [debts.data, master.data]);
 
   const found = useMemo(
     () =>
@@ -300,9 +305,12 @@ export default function PiutangAktifPage() {
     () => rows.reduce((sum, item) => sum + toNumber(item.saldo_piutang), 0),
     [rows]
   );
+  const overpaid = useMemo(
+    () =>
+      rows.reduce((sum, r) => sum + Math.min(0, toNumber(r.saldo_piutang)), 0),
+    [rows]
+  );
   const debtCount = useMemo(() => found.filter(hasDebt).length, [found]);
-
-  useEffect(() => setPage(1), [query, filter, sort]);
 
   if (!allowed) {
     return (
@@ -313,12 +321,13 @@ export default function PiutangAktifPage() {
   }
 
   const ready = debts.data !== null;
-  const totalPages = Math.ceil(rows.length / PER_PAGE) || 1;
-  const current = Math.min(page, totalPages);
-  const start = (current - 1) * PER_PAGE;
+  const masterMissing =
+    master.data !== null &&
+    !master.busy &&
+    Object.keys(master.data).length === 0;
   const reloadAll = () => {
     void debts.reload();
-    void users.reload();
+    void master.reload();
   };
 
   return (
@@ -328,7 +337,7 @@ export default function PiutangAktifPage() {
       </Head>
       <div className="min-h-screen bg-slate-50/70 px-2.5 pb-20 pt-2.5 sm:px-4 sm:py-6">
         <div className="space-y-3 sm:space-y-4">
-          <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-md">
+          <div className="overflow-hidden rounded-t-2xl">
             <ReportHeader
               icon={<FiUsers className="h-5 w-5" />}
               title="Piutang Anggota"
@@ -336,11 +345,17 @@ export default function PiutangAktifPage() {
               busy={debts.busy}
               onReload={reloadAll}
             />
-            <div className="space-y-3 p-3 sm:p-5">
-              <div className="grid grid-cols-2 gap-2 sm:gap-3">
+          </div>
+          <StickyPanel resetKey={`${query}|${filter}|${sort}`}>
+              <div className="grid grid-cols-[minmax(148px,1.6fr)_minmax(64px,1fr)] gap-2 sm:grid-cols-2 sm:gap-3">
                 <StatCard
                   label="Total Hutang Pelanggan"
                   value={ready ? formatAmount(total) : "-"}
+                  note={
+                    ready && overpaid < 0
+                      ? `sudah dikurangi lebih bayar ${formatAmount(-overpaid)}`
+                      : undefined
+                  }
                   tone="rose"
                 />
                 <StatCard
@@ -355,6 +370,8 @@ export default function PiutangAktifPage() {
                 onChange={setSearch}
                 placeholder="Cari nama, kode, atau alamat"
               />
+          </StickyPanel>
+          <div className="!mt-0 rounded-b-2xl border border-t-0 border-slate-100 bg-white p-3 shadow-md sm:px-5">
               {ready && (
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <Chips
@@ -380,7 +397,6 @@ export default function PiutangAktifPage() {
                   />
                 </div>
               )}
-            </div>
           </div>
 
           <ReportBody
@@ -391,10 +407,12 @@ export default function PiutangAktifPage() {
           >
             {() => (
               <>
-                {users.error && (
-                  <Notice onRetry={users.reload}>
-                    Pelanggan yang tidak berhutang belum bisa dimuat. Data
-                    hutang di bawah sudah lengkap.
+                {(master.error || masterMissing) && (
+                  <Notice onRetry={master.reload}>
+                    {master.error
+                      ? `Data pelanggan belum bisa dimuat. ${master.error}`
+                      : "Server cabang ini belum mengirim data pelanggan."}{" "}
+                    Yang tampil hanya dari laporan hutang.
                   </Notice>
                 )}
                 {rows.length === 0 ? (
@@ -406,28 +424,40 @@ export default function PiutangAktifPage() {
                 ) : (
                   <>
                     <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-                      {rows.slice(start, start + PER_PAGE).map((item, index) => (
-                        <li key={codeOf(item)}>
+                      {rows.map((item, index) => (
+                        <li key={codeOf(item) || `tanpa-kode-${index}`}
+                          className="[contain-intrinsic-size:auto_76px] [content-visibility:auto]"
+                        >
                           <button
                             type="button"
                             onClick={() => setSelected(item)}
                             className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition hover:bg-blue-50/60 active:bg-blue-50"
                           >
                             <span className="w-7 shrink-0 text-[11px] text-slate-400">
-                              {start + index + 1}
+                              {index + 1}
                             </span>
                             <span className="min-w-0 flex-1">
                               <span className="block break-words text-xs font-bold text-slate-800 sm:text-sm">
                                 {item.nama ?? item.NAMA}
                               </span>
                               <span className="block truncate text-[11px] text-slate-500">
+                                Kode {codeOf(item) || "-"}
+                                {item.unregistered && (
+                                  <span className="text-amber-700">
+                                    {" "}
+                                    • tidak ada di data pelanggan
+                                  </span>
+                                )}
+                              </span>
+                              <span className="block truncate text-[11px] text-slate-500">
                                 {[
                                   item.tgl_akhir &&
                                     `Belanja terakhir ${formatDMY(item.tgl_akhir)}`,
-                                  item.alamat,
+                                  String(item.alamat || "").trim() !== "-" &&
+                                    item.alamat,
                                 ]
                                   .filter(Boolean)
-                                  .join(" • ") || `Kode ${codeOf(item)}`}
+                                  .join(" • ")}
                               </span>
                             </span>
                             {item.status_2 && (
@@ -440,7 +470,9 @@ export default function PiutangAktifPage() {
                                 hasDebt(item) ? "text-rose-600" : "text-emerald-700"
                               }`}
                             >
-                              {toNumber(item.saldo_piutang) === 0
+                              {item.unlisted
+                                ? "Tidak ada hutang"
+                                : toNumber(item.saldo_piutang) === 0
                                 ? "Rp 0"
                                 : formatAmount(item.saldo_piutang)}
                             </span>
@@ -449,12 +481,9 @@ export default function PiutangAktifPage() {
                         </li>
                       ))}
                     </ul>
-                    <Pager
-                      page={current}
-                      totalPages={totalPages}
-                      onPage={setPage}
-                      info={`${rows.length} pelanggan`}
-                    />
+                    <p className="pt-1 text-center text-xs text-slate-500">
+                      {rows.length} pelanggan
+                    </p>
                   </>
                 )}
               </>

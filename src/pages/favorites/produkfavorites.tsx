@@ -5,15 +5,11 @@ import { useRouter } from "next/navigation";
 import Header from "../../components/Layout/Header";
 import ProductCard, { Barang } from "../../components/ProductCard";
 import { PRODUCT_GRID_CLASS } from "../../components/ProductGridSkeleton";
-import { FiHeart, FiChevronLeft, FiChevronRight } from "react-icons/fi";
+import { FiHeart } from "react-icons/fi";
 
 export default function FavoritesPage() {
   const [favorites, setFavorites] = useState<Barang[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-
-  // State untuk Pagination
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const itemsPerPage = 12;
 
   const router = useRouter();
   const API_URL =
@@ -109,14 +105,7 @@ export default function FavoritesPage() {
       });
 
       if (res.ok) {
-        setFavorites((prev) => {
-          const updated = prev.filter((item) => item.kd_br !== kdBr);
-          const totalPages = Math.ceil(updated.length / itemsPerPage) || 1;
-          if (currentPage > totalPages) {
-            setCurrentPage(totalPages);
-          }
-          return updated;
-        });
+        setFavorites((prev) => prev.filter((item) => item.kd_br !== kdBr));
       } else {
         console.error("Gagal menghapus favorite dari server");
       }
@@ -124,14 +113,6 @@ export default function FavoritesPage() {
       console.error("Terjadi kesalahan:", error);
     }
   };
-
-  // Logika Pemotongan Data untuk Pagination
-  const totalPages = Math.ceil(favorites.length / itemsPerPage) || 1;
-  const startIndex = (currentPage - 1) * itemsPerPage;
-  const currentFavorites = favorites.slice(
-    startIndex,
-    startIndex + itemsPerPage,
-  );
 
   return (
     <div className="min-h-screen bg-gray-50 pb-12">
@@ -145,8 +126,7 @@ export default function FavoritesPage() {
           </h1>
           {!loading && favorites.length > 0 && (
             <span className="text-sm text-gray-500 font-medium">
-              Halaman {currentPage} dari {totalPages} ({favorites.length} total
-              produk)
+              {favorites.length} produk
             </span>
           )}
         </div>
@@ -166,7 +146,7 @@ export default function FavoritesPage() {
           <>
             {/* Grid menggunakan komponen ProductCard yang seragam dengan Home */}
             <div className={PRODUCT_GRID_CLASS}>
-              {currentFavorites.map((product) => (
+              {favorites.map((product) => (
                 <ProductCard
                   key={product.kd_br}
                   product={product}
@@ -176,68 +156,6 @@ export default function FavoritesPage() {
               ))}
             </div>
 
-            {/* Pagination Controls */}
-            {totalPages > 1 && (
-              <div className="flex items-center justify-center mt-10 gap-2">
-                <button
-                  onClick={() =>
-                    setCurrentPage((prev) => Math.max(prev - 1, 1))
-                  }
-                  disabled={currentPage === 1}
-                  className="flex items-center gap-1 px-4 py-2 bg-white border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition shadow-sm"
-                >
-                  <FiChevronLeft className="w-4 h-4" /> Sebelumnya
-                </button>
-
-                <div className="flex items-center gap-1 px-2">
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map(
-                    (pageNumber) => {
-                      if (
-                        totalPages <= 5 ||
-                        pageNumber === 1 ||
-                        pageNumber === totalPages ||
-                        (pageNumber >= currentPage - 1 &&
-                          pageNumber <= currentPage + 1)
-                      ) {
-                        return (
-                          <button
-                            key={pageNumber}
-                            onClick={() => setCurrentPage(pageNumber)}
-                            className={`w-9 h-9 rounded-lg text-sm font-medium transition ${
-                              currentPage === pageNumber
-                                ? "bg-blue-600 text-white shadow-sm"
-                                : "bg-white border border-gray-300 text-gray-700 hover:bg-gray-50"
-                            }`}
-                          >
-                            {pageNumber}
-                          </button>
-                        );
-                      } else if (
-                        pageNumber === currentPage - 2 ||
-                        pageNumber === currentPage + 2
-                      ) {
-                        return (
-                          <span key={pageNumber} className="px-1 text-gray-400">
-                            ...
-                          </span>
-                        );
-                      }
-                      return null;
-                    },
-                  )}
-                </div>
-
-                <button
-                  onClick={() =>
-                    setCurrentPage((prev) => Math.min(prev + 1, totalPages))
-                  }
-                  disabled={currentPage === totalPages}
-                  className="flex items-center gap-1 px-4 py-2 bg-white border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition shadow-sm"
-                >
-                  Berikutnya <FiChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            )}
           </>
         )}
       </main>

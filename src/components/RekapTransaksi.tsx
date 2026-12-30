@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import Head from "next/head";
 import { FiFileText } from "react-icons/fi";
 import Layout from "@/components/Layout";
@@ -6,11 +6,11 @@ import {
   AccessCheck,
   DateRangeBar,
   EmptyBox,
-  Pager,
   ReportBody,
   ReportHeader,
   SearchBox,
   StatCard,
+  StickyPanel,
 } from "@/components/ReportParts";
 import { useReport, useStaffAccess } from "@/hooks/useReport";
 import {
@@ -22,28 +22,11 @@ import {
   toNumber,
 } from "@/utils/reportFormat";
 
-const ROWS_PER_PAGE = 50;
-
 interface DayGroup {
   tgl: string;
   total: number;
   count: number;
   trans: { kdTran: string; items: any[]; total: number }[];
-}
-
-/** Satu halaman berisi beberapa hari utuh; satu hari tidak pernah terpotong. */
-function paginateDays(days: DayGroup[]): DayGroup[][] {
-  const pages: DayGroup[][] = [];
-  let rows = ROWS_PER_PAGE;
-  for (const day of days) {
-    if (rows >= ROWS_PER_PAGE) {
-      pages.push([]);
-      rows = 0;
-    }
-    pages[pages.length - 1].push(day);
-    rows += day.count;
-  }
-  return pages;
 }
 
 /** Dipakai halaman Biaya Operasional dan Pendapatan Lain. */
@@ -61,7 +44,6 @@ export default function RekapTransaksi({
   const allowed = useStaffAccess();
   const [range, setRange] = useState<DateRange>(() => presetRange("bulan"));
   const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
   const query = useDeferredValue(search.trim().toLowerCase());
 
   const report = useReport(
@@ -105,21 +87,16 @@ export default function RekapTransaksi({
     return Array.from(map.values());
   }, [rows]);
 
-  const pages = useMemo(() => paginateDays(days), [days]);
   const total = useMemo(
     () => rows.reduce((sum, item) => sum + toNumber(item.Jumlah), 0),
     [rows]
   );
-
-  useEffect(() => setPage(1), [query, range]);
 
   const amountClass = green ? "text-emerald-700" : "text-rose-600";
   const dayClass = green
     ? "bg-emerald-50 text-emerald-900"
     : "bg-blue-50 text-blue-900";
   const ready = report.data !== null;
-  const current = Math.min(page, Math.max(pages.length, 1));
-  const shown = pages[current - 1] || [];
 
   if (!allowed) {
     return (
@@ -136,7 +113,7 @@ export default function RekapTransaksi({
       </Head>
       <div className="min-h-screen bg-slate-50/70 px-2.5 pb-20 pt-2.5 sm:px-4 sm:py-6">
         <div className="space-y-3 sm:space-y-4">
-          <div className="overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-md">
+          <div className="overflow-hidden rounded-t-2xl border border-b-0 border-slate-100 bg-white">
             <ReportHeader
               green={green}
               icon={<FiFileText className="h-5 w-5" />}
@@ -145,14 +122,20 @@ export default function RekapTransaksi({
               busy={report.busy}
               onReload={report.reload}
             />
-            <div className="space-y-3 p-3 sm:p-5">
+            <div className="p-3 pb-0 sm:p-5 sm:pb-0">
               <DateRangeBar
                 range={range}
                 onApply={setRange}
                 onReload={report.reload}
                 busy={report.busy}
               />
-              <div className="grid grid-cols-2 gap-2 sm:gap-3">
+            </div>
+          </div>
+          <StickyPanel
+            resetKey={`${query}|${range.dari}|${range.sampai}`}
+            className="rounded-b-2xl border border-t-0 border-slate-100 bg-white p-3 shadow-md sm:px-5 sm:py-4"
+          >
+              <div className="grid grid-cols-[minmax(148px,1.6fr)_minmax(64px,1fr)] gap-2 sm:grid-cols-2 sm:gap-3">
                 <StatCard
                   label={`Total ${noun}${query ? " (hasil cari)" : ""}`}
                   value={ready ? formatAmount(total) : "-"}
@@ -169,8 +152,7 @@ export default function RekapTransaksi({
                 onChange={setSearch}
                 placeholder="Cari keterangan, no. transaksi, atau kode akun"
               />
-            </div>
-          </div>
+          </StickyPanel>
 
           <ReportBody report={report}>
             {() =>
@@ -182,10 +164,10 @@ export default function RekapTransaksi({
                 </EmptyBox>
               ) : (
                 <>
-                  {shown.map((day) => (
+                  {days.map((day) => (
                     <section
                       key={day.tgl}
-                      className="overflow-hidden rounded-2xl border border-slate-200 bg-white"
+                      className="overflow-hidden rounded-2xl border border-slate-200 bg-white [contain-intrinsic-size:auto_500px] [content-visibility:auto]"
                     >
                       <div
                         className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs font-extrabold sm:text-sm ${dayClass}`}
@@ -236,12 +218,9 @@ export default function RekapTransaksi({
                       </div>
                     </section>
                   ))}
-                  <Pager
-                    page={current}
-                    totalPages={pages.length}
-                    onPage={setPage}
-                    info={`${rows.length} catatan, ${days.length} hari`}
-                  />
+                  <p className="pt-1 text-center text-xs text-slate-500">
+                    {rows.length} catatan, {days.length} hari
+                  </p>
                 </>
               )
             }
