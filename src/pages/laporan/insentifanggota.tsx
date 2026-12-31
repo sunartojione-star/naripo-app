@@ -260,6 +260,60 @@ export default function InsentifAnggotaPage() {
   const ready = report.data !== null;
   const stat = (key: string) => (ready ? formatNumber(totals[key]) : "-");
 
+  // Di HP hanya kotak pencarian yang menempel saat digulir, supaya daftarnya
+  // lega; ringkasan dan tombol ikut tergulir. Di PC semuanya tetap menempel.
+  const stats = (
+    <div className="grid grid-cols-2 gap-2 sm:gap-3 md:grid-cols-4">
+      <StatCard compact label="Total Omset Bruto" value={stat("n_agg")} tone="blue" />
+      <StatCard compact label="Total Omset Net" value={stat("n_nonagg")} tone="amber" />
+      <StatCard compact label="Total Insentif Bersih" value={stat("n_cab")} tone="emerald" />
+      <StatCard
+        compact
+        label="Jumlah Anggota"
+        value={ready ? rows.length.toLocaleString("id-ID") : "-"}
+      />
+    </div>
+  );
+  const tools = (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+      <Chips
+        value={filter}
+        onChange={setFilter}
+        options={[
+          { id: "semua", label: "Semua" },
+          { id: "berisi", label: "Ada omset" },
+        ]}
+      />
+      <Chips
+        value={sort}
+        onChange={setSort}
+        options={[
+          { id: "nama", label: "Nama A–Z" },
+          { id: "besar", label: "Omset terbesar" },
+        ]}
+      />
+      <button
+        type="button"
+        disabled={rows.length === 0 || busy}
+        onClick={() =>
+          printReport(
+            rows,
+            totals,
+            jenis,
+            range,
+            `${filter === "berisi" ? " yang ada omset" : ""}${
+              query ? ` (pencarian: ${search.trim()})` : ""
+            }`
+          )
+        }
+        className="inline-flex h-9 items-center gap-1.5 rounded-full bg-slate-800 px-4 text-[11px] font-bold text-white transition hover:bg-slate-900 disabled:opacity-50 sm:ml-auto sm:text-xs"
+      >
+        <FiPrinter className="h-3.5 w-3.5" />
+        Cetak / PDF
+      </button>
+    </div>
+  );
+
   return (
     <Layout>
       <Head>
@@ -311,6 +365,7 @@ export default function InsentifAnggotaPage() {
                   </Notice>
                 )}
               </DateRangeBar>
+              <div className="mt-2.5 md:hidden">{stats}</div>
             </div>
           </div>
 
@@ -318,16 +373,7 @@ export default function InsentifAnggotaPage() {
             resetKey={`${range.dari}|${range.sampai}|${jenis}|${query}|${filter}|${sort}`}
             className="rounded-b-2xl border border-t-0 border-slate-100 bg-white p-3 shadow-md sm:px-5 sm:py-4"
           >
-            <div className="grid grid-cols-2 gap-2 sm:gap-3 md:grid-cols-4">
-              <StatCard compact label="Total Omset Bruto" value={stat("n_agg")} tone="blue" />
-              <StatCard compact label="Total Omset Net" value={stat("n_nonagg")} tone="amber" />
-              <StatCard compact label="Total Insentif Bersih" value={stat("n_cab")} tone="emerald" />
-              <StatCard
-                compact
-                label="Jumlah Anggota"
-                value={ready ? rows.length.toLocaleString("id-ID") : "-"}
-              />
-            </div>
+            <div className="hidden md:block">{stats}</div>
             {ready && (
               <>
                 <SearchBox
@@ -335,46 +381,11 @@ export default function InsentifAnggotaPage() {
                   onChange={setSearch}
                   placeholder="Cari nama atau kode anggota"
                 />
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                  <Chips
-                    value={filter}
-                    onChange={setFilter}
-                    options={[
-                      { id: "semua", label: "Semua" },
-                      { id: "berisi", label: "Ada omset" },
-                    ]}
-                  />
-                  <Chips
-                    value={sort}
-                    onChange={setSort}
-                    options={[
-                      { id: "nama", label: "Nama A–Z" },
-                      { id: "besar", label: "Omset terbesar" },
-                    ]}
-                  />
-                  <button
-                    type="button"
-                    disabled={rows.length === 0 || busy}
-                    onClick={() =>
-                      printReport(
-                        rows,
-                        totals,
-                        jenis,
-                        range,
-                        `${filter === "berisi" ? " yang ada omset" : ""}${
-                          query ? ` (pencarian: ${search.trim()})` : ""
-                        }`
-                      )
-                    }
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-slate-800 px-4 text-[11px] font-bold text-white transition hover:bg-slate-900 disabled:opacity-50 sm:ml-auto sm:text-xs"
-                  >
-                    <FiPrinter className="h-3.5 w-3.5" />
-                    Cetak / PDF
-                  </button>
-                </div>
+                <div className="hidden md:block">{tools}</div>
               </>
             )}
           </StickyPanel>
+          {ready && <div className="px-1 md:hidden">{tools}</div>}
 
           {!jenis ? (
             <EmptyBox>
