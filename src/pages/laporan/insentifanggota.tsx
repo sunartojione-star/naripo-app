@@ -1,6 +1,6 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import Head from "next/head";
-import { FiAward } from "react-icons/fi";
+import { FiAward, FiPrinter } from "react-icons/fi";
 import Layout from "@/components/Layout";
 import {
   AccessCheck,
@@ -53,6 +53,59 @@ const withSembako = (row: any) => ({
     row.p_cab ?? toNumber(row.n_agg) - toNumber(row.n_to) - toNumber(row.n_nonagg),
 });
 
+/**
+ * Warna baris menurut omset net, dari yang terkecil. `rate` hanya keterangan;
+ * insentifnya sendiri dihitung server dari tabel setting.
+ */
+const LEVELS = [
+  {
+    id: "merah",
+    label: "0 s/d di bawah 70 juta",
+    rate: "0%",
+    match: (net: number) => net < 70_000_000,
+    print: "#fca5a5",
+    badge: "bg-red-300 text-red-950",
+    row: "bg-red-300 text-red-950 hover:bg-red-400",
+    card: "border-red-500 bg-red-300 text-red-950",
+  },
+  {
+    id: "hijau",
+    label: "70.000.000 s/d 200.000.000",
+    rate: "0,30%",
+    match: (net: number) => net <= 200_000_000,
+    print: "#86efac",
+    badge: "bg-green-300 text-green-950",
+    row: "bg-green-300 text-green-950 hover:bg-green-400",
+    card: "border-green-500 bg-green-300 text-green-950",
+  },
+  {
+    id: "kuning",
+    label: "200.000.001 s/d 400.000.000",
+    rate: "0,50%",
+    match: (net: number) => net <= 400_000_000,
+    print: "#fde047",
+    badge: "bg-yellow-300 text-yellow-950",
+    row: "bg-yellow-300 text-yellow-950 hover:bg-yellow-400",
+    card: "border-yellow-500 bg-yellow-300 text-yellow-950",
+  },
+  {
+    id: "biru",
+    label: "400.000.001 ke atas",
+    rate: "0,75%",
+    match: () => true,
+    print: "#93c5fd",
+    badge: "bg-blue-300 text-blue-950",
+    row: "bg-blue-300 text-blue-950 hover:bg-blue-400",
+    card: "border-blue-500 bg-blue-300 text-blue-950",
+  },
+];
+const levelOf = (row: any) => {
+  const net = toNumber(row.n_nonagg);
+  return LEVELS.find((level) => level.match(net)) || LEVELS[0];
+};
+const countLevel = (rows: any[], id: string) =>
+  rows.filter((row) => levelOf(row).id === id).length;
+
 type Filter = "semua" | "berisi";
 type Sort = "nama" | "besar";
 
@@ -60,6 +113,84 @@ const formatNumber = (value: unknown): string =>
   value === null || value === undefined || value === ""
     ? "-"
     : toNumber(value).toLocaleString("id-ID", { maximumFractionDigits: 2 });
+
+const escapeHtml = (value: unknown): string =>
+  String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+const PRINT_FRAME_ID = "print-insentif-anggota";
+
+/** Buka jendela cetak; di sana pengguna memilih "Simpan sebagai PDF". */
+function printReport(
+  rows: any[],
+  totals: Record<string, number>,
+  jenis: string,
+  range: DateRange,
+  note: string
+) {
+  const title = `Omset Insentif ${jenis} ${range.dari} sd ${range.sampai}`;
+  const body = rows
+    .map(
+      (row, index) => `<tr class="${levelOf(row).id}">
+        <td class="no">${index + 1}</td>
+        <td class="nama">${escapeHtml(row.nama || "-")}<small>${escapeHtml(row.kd_br)}</small></td>
+        ${COLUMNS.map((col) => `<td>${formatNumber(row[col.key])}</td>`).join("")}
+      </tr>`
+    )
+    .join("");
+  const html = `<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8" /><title>${escapeHtml(title)}</title>
+<style>
+  @page { size: A4 landscape; margin: 8mm; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0; font-family: Arial, Helvetica, sans-serif; font-size: 8px; color: #0f172a; }
+  h1 { margin: 0 0 3px; font-size: 14px; }
+  p { margin: 0 0 3px; font-size: 9px; }
+  .ket span { display: inline-block; margin-right: 6px; padding: 3px 8px; font-weight: bold; }
+  table { width: 100%; margin-top: 6px; border-collapse: collapse; }
+  th, td { border: 1px solid #64748b; padding: 3px 4px; text-align: right; white-space: nowrap; }
+  th { background: #1e3a8a; color: #fff; white-space: normal; }
+  th.nama, td.nama { text-align: left; white-space: normal; }
+  td.nama { font-weight: bold; }
+  td.nama small { display: block; font-size: 7px; font-weight: normal; }
+  .no { text-align: center; }
+  tr { break-inside: avoid; }
+  ${LEVELS.map((level) => `.${level.id} { background: ${level.print}; }`).join("\n  ")}
+  .total td { background: #e2e8f0; font-weight: bold; }
+</style></head><body>
+  <h1>Omset Insentif Anggota</h1>
+  <p>Periode ${rangeLabel(range)} &nbsp;|&nbsp; Jenis: ${escapeHtml(jenis)} &nbsp;|&nbsp; ${rows.length} anggota${escapeHtml(note)}</p>
+  <p><b>Keterangan omset net:</b></p><p class="ket">${LEVELS.map((level) => `<span class="${level.id}">${level.label}<br />Insentif ${level.rate} &nbsp;|&nbsp; ${countLevel(rows, level.id)} anggota</span>`).join("")}</p>
+  <table>
+    <thead><tr><th class="no">No</th><th class="nama">Anggota</th>${COLUMNS.map((col) => `<th>${col.label}</th>`).join("")}</tr></thead>
+    <tbody>${body}
+      <tr class="total"><td></td><td class="nama">TOTAL</td>${COLUMNS.map((col) => `<td>${col.sum === false ? "" : formatNumber(totals[col.key])}</td>`).join("")}</tr>
+    </tbody>
+  </table>
+</body></html>`;
+
+  // Bingkai lama baru dibuang di cetakan berikutnya: di HP, jendela cetak masih
+  // membacanya setelah print() selesai.
+  document.getElementById(PRINT_FRAME_ID)?.remove();
+  const frame = document.createElement("iframe");
+  frame.id = PRINT_FRAME_ID;
+  frame.style.cssText =
+    "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+  frame.onload = () => {
+    const pageTitle = document.title;
+    document.title = title; // dipakai browser sebagai nama file PDF
+    frame.contentWindow?.focus();
+    frame.contentWindow?.print();
+    setTimeout(() => {
+      document.title = pageTitle;
+    }, 1000);
+  };
+  frame.srcdoc = html;
+  document.body.appendChild(frame);
+}
 
 export default function InsentifAnggotaPage() {
   const allowed = useStaffAccess(false);
@@ -204,7 +335,7 @@ export default function InsentifAnggotaPage() {
                   onChange={setSearch}
                   placeholder="Cari nama atau kode anggota"
                 />
-                <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                   <Chips
                     value={filter}
                     onChange={setFilter}
@@ -221,6 +352,25 @@ export default function InsentifAnggotaPage() {
                       { id: "besar", label: "Omset terbesar" },
                     ]}
                   />
+                  <button
+                    type="button"
+                    disabled={rows.length === 0 || busy}
+                    onClick={() =>
+                      printReport(
+                        rows,
+                        totals,
+                        jenis,
+                        range,
+                        `${filter === "berisi" ? " yang ada omset" : ""}${
+                          query ? ` (pencarian: ${search.trim()})` : ""
+                        }`
+                      )
+                    }
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-slate-800 px-4 text-[11px] font-bold text-white transition hover:bg-slate-900 disabled:opacity-50 sm:ml-auto sm:text-xs"
+                  >
+                    <FiPrinter className="h-3.5 w-3.5" />
+                    Cetak / PDF
+                  </button>
                 </div>
               </>
             )}
@@ -241,17 +391,41 @@ export default function InsentifAnggotaPage() {
                   </EmptyBox>
                 ) : (
                   <>
+                    <div>
+                      <p className="mb-1.5 text-[11px] font-bold text-slate-600 sm:text-xs">
+                        Keterangan omset net
+                      </p>
+                      <ul className="grid grid-cols-2 gap-2 text-[11px] sm:text-xs lg:grid-cols-4">
+                        {LEVELS.map((level) => (
+                          <li
+                            key={level.id}
+                            className={`rounded-lg px-2.5 py-1.5 ${level.badge}`}
+                          >
+                            <span className="block font-semibold">
+                              {level.label}
+                            </span>
+                            <span className="block font-extrabold">
+                              Insentif {level.rate}
+                            </span>
+                            <span className="block">
+                              {countLevel(rows, level.id)} anggota
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
                     {/* HP: satu kartu per anggota */}
                     <ul className="space-y-2.5 md:hidden">
                       {rows.map((row, index) => (
                         <li
                           key={`${row.kd_br}-${index}`}
-                          className="rounded-xl border border-slate-200 bg-white p-3 [contain-intrinsic-size:auto_190px] [content-visibility:auto]"
+                          className={`rounded-xl border p-3 [contain-intrinsic-size:auto_190px] [content-visibility:auto] ${levelOf(row).card}`}
                         >
-                          <p className="break-words text-xs font-extrabold text-slate-800">
+                          <p className="break-words text-xs font-extrabold">
                             {row.nama || "-"}
                           </p>
-                          <p className="mb-1.5 border-b border-slate-100 pb-1.5 text-[11px] text-slate-500">
+                          <p className="mb-1.5 border-b border-black/15 pb-1.5 text-[11px]">
                             Kode {row.kd_br}
                           </p>
                           <dl className="grid grid-cols-2 gap-x-4">
@@ -260,8 +434,8 @@ export default function InsentifAnggotaPage() {
                                 key={col.key}
                                 className="flex flex-wrap justify-between gap-x-2 py-0.5 text-[11px]"
                               >
-                                <dt className="text-slate-500">{col.label}</dt>
-                                <dd className="font-bold tabular-nums text-slate-800">
+                                <dt>{col.label}</dt>
+                                <dd className="font-bold tabular-nums">
                                   {formatNumber(row[col.key])}
                                 </dd>
                               </div>
@@ -290,24 +464,24 @@ export default function InsentifAnggotaPage() {
                               ))}
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-100">
+                          <tbody className="divide-y divide-white">
                             {rows.map((row, index) => (
                               <tr
                                 key={`${row.kd_br}-${index}`}
-                                className="hover:bg-blue-50/50"
+                                className={levelOf(row).row}
                               >
-                                <td className="sticky left-0 border-r border-slate-200 bg-white px-3 py-2">
-                                  <span className="block font-semibold text-slate-800">
+                                <td className="sticky left-0 border-r border-white/60 bg-inherit px-3 py-2">
+                                  <span className="block font-bold">
                                     {row.nama || "-"}
                                   </span>
-                                  <span className="block text-[11px] text-slate-500">
+                                  <span className="block text-[11px]">
                                     {row.kd_br}
                                   </span>
                                 </td>
                                 {COLUMNS.map((col) => (
                                   <td
                                     key={col.key}
-                                    className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-700"
+                                    className="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums"
                                   >
                                     {formatNumber(row[col.key])}
                                   </td>
