@@ -11,6 +11,7 @@ import ProductGridSkeleton, {
   PRODUCT_GRID_CLASS,
 } from "@/components/ProductGridSkeleton";
 import {
+  FiAward,
   FiBox,
   FiArrowRight,
   FiStar,
@@ -485,8 +486,16 @@ export default function Home() {
                     </Link>
 
                     <Link
+                      href="/laporan/insentifanggota"
+                      className="bg-fuchsia-600 hover:bg-fuchsia-700 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
+                    >
+                      <FiAward className="w-3.5 h-3.5 shrink-0" />
+                      <span>OMSET INSENTIF ANGGOTA</span>
+                    </Link>
+
+                    <Link
                       href="/po-pelanggan"
-                      className="col-span-2 bg-indigo-500 hover:bg-indigo-600 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
+                      className="bg-indigo-500 hover:bg-indigo-600 active:scale-95 text-white px-2 py-2 rounded-lg font-bold transition shadow-xs flex items-center justify-center gap-1.5 text-[11px] sm:text-xs"
                     >
                       <FiClipboard className="w-3.5 h-3.5 shrink-0" />
                       <span>PO PELANGGAN</span>
