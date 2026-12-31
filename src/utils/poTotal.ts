@@ -4,13 +4,24 @@ import { savedPoTotal } from "@/utils/orderTotal";
 const WAIT_MS = 30_000;
 const ATTEMPTS = 3;
 
+/**
+ * KPB untuk disimpan. Program VB error bila kolom ini NULL, jadi:
+ * - tidak ikut di balasan server (daftar /po-note): undefined, sehingga tidak
+ *   dikirim dan isi di server tidak berubah;
+ * - kosong di server: diisi nama admin, sama seperti saat PO dibuat.
+ */
+const kpbToSave = (po: any): string | null | undefined => {
+  if (po.kpb === undefined) return undefined;
+  return String(po.kpb ?? "").trim() || po.nama_adm || null;
+};
+
 /** Isi lengkap untuk PUT /po-note/{no}, supaya kolom lain tidak terhapus. */
 export const poUpdatePayload = (po: any) => ({
   tgl: String(po.tgl || "").slice(0, 10),
   kd_cus: String(po.kd_cus || ""),
   jam: po.jam ?? null,
   nama_adm: po.nama_adm ?? null,
-  kpb: po.kpb ?? null,
+  kpb: kpbToSave(po),
   ket: po.ket ?? null,
   status: po.status,
   total_po: po.total_po == null ? null : Number(po.total_po),
